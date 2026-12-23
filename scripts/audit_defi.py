@@ -43,7 +43,7 @@ def check_catalog(markets):
                 len(m["factors"]) == 4
                 and m["score"] == sum(int(x) * w for x, w in zip(m["factors"], (3, 3, 2, 2))) / 10
             )
-            for link in [m["url"], m.get("infoUrl", m["url"])]:
+            for link in [m[k] for k in ("url", "infoUrl", "depositUrl", "campaignUrl") if k in m]:
                 parts = urlsplit(link)
                 src.require(parts.scheme == "https" and parts.hostname and not parts.username)
             src.require((m.get("vaultAddress") or m["poolId"]) in m["url"])
@@ -63,6 +63,16 @@ def check_quote(q, live):
             src.require(abs(q["base"] + (q["bonus"] or 0) - q["rate"]) <= 0.0001)
         if q.get("bonus"):
             src.require(q["conditional"] and q["base"] is not None)
+        if "publicRate" in q:
+            src.require(q["publicUnit"] in {"APR", "APY"} and not q.get("bonusUnverified"))
+            src.require(
+                abs(
+                    src._number(q["publicBase"])
+                    + src._number(q["publicBonus"])
+                    - src._number(q["publicRate"])
+                )
+                <= 0.0001
+            )
         if q.get("bonusEnd"):
             src.require(q["campaignId"] and q.get("bonus"))
             src.require(
@@ -135,7 +145,7 @@ def verify_history(markets, key):
     ), issues
 
 
-def audit(*, live=False, feeds=False, history=False):
+def audit(*, live=False, feeds=False, history=False, cards=False):
     markets = defi.catalog()
     issues = check_catalog(markets)
     if issues:
@@ -148,11 +158,42 @@ def audit(*, live=False, feeds=False, history=False):
         "assets": len({m["asset"] for m in markets}),
     }
     if live:
-        quotes, warnings = defi.refresh()
+        inventory = {}
+        quotes, warnings = defi.refresh(inventory=inventory)
+        report["merkl"] = inventory
         if warnings:
             issues.append(f"{len(warnings)} live provider warning(s)")
     else:
         quotes = {m["id"]: m["quote"] for m in markets}
+    if cards:
+        fields = (
+            "at",
+            "source",
+            "base",
+            "bonus",
+            "rate",
+            "unit",
+            "publicBase",
+            "publicBonus",
+            "publicRate",
+            "publicUnit",
+            "publicSource",
+            "reward",
+            "bonusEnd",
+            "opportunityId",
+            "campaignScan",
+            "vaultNet7d",
+            "siteApy",
+            "siteApr",
+            "vaultRewardNow",
+            "merklApr",
+            "bonusUnverified",
+            "statusUnverified",
+        )
+        report["cards"] = {
+            m["id"]: {k: v for k, v in quotes.get(m["id"], {}).items() if k in fields}
+            for m in markets
+        }
     by_protocol = {}
     for m in markets:
         entry = by_protocol.setdefault(
@@ -176,7 +217,14 @@ def audit(*, live=False, feeds=False, history=False):
     }
     report["flags"] = {
         k: sorted(mid for mid, q in quotes.items() if q.get(k))
-        for k in ("frozen", "withdrawPaused", "supplyUnavailable", "statusUnverified", "deprecated")
+        for k in (
+            "frozen",
+            "withdrawPaused",
+            "supplyUnavailable",
+            "statusUnverified",
+            "deprecated",
+            "bonusUnverified",
+        )
     }
     key = os.getenv("DEFILLAMA_API_KEY", "").strip() or None
     if feeds:
@@ -205,6 +253,9 @@ def main():
         "--history",
         action="store_true",
         help="also check compatible remote charts (at least one minute)",
+    )
+    parser.add_argument(
+        "--cards", action="store_true", help="include public and accounting rates per market"
     )
     report = audit(**vars(parser.parse_args()))
     print(json.dumps(report, indent=2, sort_keys=True))

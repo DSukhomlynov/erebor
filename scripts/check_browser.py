@@ -38,6 +38,7 @@ class Feed:
         self.rate = 6
         self.spot = 1
         self.release = threading.Event()
+        self.additional = {}
 
     def quotes(self, age=0):
         return {
@@ -65,10 +66,23 @@ class Feed:
         }
         return app.pegs.parse(raw, now)
 
-    def refresh(self):
+    def refresh(self, *args, **kwargs):
         if not self.release.wait(15):
             raise TimeoutError("The UI never received the refresh acknowledgement")
-        return self.quotes(), []
+        if "inventory" in kwargs:
+            kwargs["inventory"]["candidates"] = [
+                dict(
+                    protocol="Fluid",
+                    asset="GHO",
+                    chain="Base",
+                    rate=2.14,
+                    unit="APR",
+                    conditional=False,
+                    receiptAddress="0x" + "b" * 40,
+                    at=app.iso(),
+                )
+            ]
+        return {**self.quotes(), **self.additional}, []
 
 
 @contextmanager
@@ -137,6 +151,7 @@ def market_and_portfolio(page, feed, db):
     for url, ident in (
         ("https://app.merkl.xyz/opportunities/5701731715065456649", "morpho-v2-beeff033"),
         ("https://fluid.io/sui/lending", "fluid-35410fb0"),
+        ("https://fluid.io/sui/lending/usdc?mode=deposit", "fluid-35410fb0"),
         (reserve + "USDT?tab=earn", "aave-v4-e57ec8fc"),
         (reserve + "USDC?tab=earn", "aave-v4-22323e90"),
     ):
@@ -183,7 +198,7 @@ def market_and_portfolio(page, feed, db):
     expect(locate(".ld-balance")).to_contain_text("$1,234.00")
     check_widths(page, "EN portfolio")
     assert db.preferences()[1]["entries"][0]["qty"] == 1234
-    print("PASS  RU/EN, exchanges, four market URLs, favorites, notes, rating history, portfolio")
+    print("PASS  RU/EN, exchanges, market URLs, favorites, notes, rating history, portfolio")
 
 
 def settings_and_backup(page, db, folder):
@@ -319,6 +334,109 @@ def localized_views(page):
     print("PASS  language switching, local alert history, independent Telegram language")
 
 
+def update_status(page, feed, db, clock):
+    locate = page.locator
+    page.locator('#nav [href="#markets"]').click()
+    expect(locate("h1")).to_have_text("Обзор ставок")
+    extra_id = "fluid-35410fb0"
+    extra = {**feed.quotes()[feed.market_id], "bonusUnverified": True}
+    db.record(
+        {**feed.quotes(), extra_id: extra},
+        ["Bybit · HTTP 403. Проверьте доступ на сайте биржи."],
+        feed.prices(),
+    )
+    feed.additional = {
+        extra_id: dict(
+            extra,
+            bonusUnverified=False,
+            rate=8.99,
+            base=0.59,
+            bonus=8.40,
+            publicRate=8.99,
+            publicBase=0.59,
+            publicBonus=8.4,
+            publicUnit="APR",
+            publicSource="Fluid",
+            reward="SUI",
+            conditional=True,
+            merklApr=9.0,
+            opportunityId="9209895411456244339",
+        )
+    }
+    page.reload()
+    total = sum(m["kind"] == "defi" or bool(m.get("liveSource")) for m in db.catalogue)
+    counter = locate('.numbers [data-go="updates"]')
+    expect(counter.locator("strong")).to_have_text(f"1 / {total}")
+    counter.click()
+    dialog = locate("#sheet")
+    expect(dialog.locator("h2")).to_have_text("Состояние обновления")
+    expect(dialog.locator(".update-row")).to_have_count(total)
+    expect(dialog.locator('[data-update-group="missing"] .update-row')).to_have_count(total - 2)
+    expect(dialog.locator('[data-open="cex-bybit-usdt"]')).to_contain_text("HTTP 403")
+    expect(dialog.locator('[data-open="cex-bybit-usdt"]')).to_contain_text("Последняя ставка · —")
+    partial = dialog.locator('[data-update-group="partial"] .update-row')
+    expect(partial).to_have_count(1)
+    expect(partial).to_contain_text("База обновлена")
+    expect(partial).to_contain_text("Fluid · USDC · Sui")
+    expect(partial).not_to_contain_text("Последняя ставка · —")
+    discover = dialog.locator('[data-update-group="discoveries"]')
+    expect(discover.locator("summary")).to_contain_text("вне каталога")
+    discover.locator("summary").click()
+    expect(discover.locator("li")).to_contain_text("Fluid · GHO")
+    expect(discover.locator("li")).to_contain_text("2,14% APR")
+    check_widths(page, "RU update status")
+    page.keyboard.press("Escape")
+    for selector in ("#syncInfo", '.foot [data-go="updates"]'):
+        locate(selector).click()
+        expect(dialog.locator("#updateStatus")).to_be_visible()
+        dialog.locator('[data-go="close"]').click()
+        expect(locate("h1")).to_have_text("Обзор ставок")
+
+    locate("#language").click()
+    expect(locate("html")).to_have_attribute("lang", "en")
+    counter.click()
+    expect(dialog.locator("h2")).to_have_text("Update status")
+    expect(partial).to_contain_text("Base updated, rewards unverified")
+    check_widths(page, "EN update status")
+    clock.time.return_value += 60
+    retry = dialog.locator('[data-go="retry"]')
+    feed.release.clear()
+    try:
+        with page.expect_response("**/api/refresh") as response:
+            retry.click()
+        assert response.value.request.post_data_json == {"retry": True}
+        assert response.value.json()["started"]
+        expect(retry).to_be_disabled()
+        expect(locate("#updateNotice")).to_contain_text("Refreshing")
+    finally:
+        feed.release.set()
+    expect(partial).to_have_count(0, timeout=12_000)
+    expect(dialog.locator('[data-update-group="updated"] .update-row')).to_have_count(2)
+    expect(dialog).to_be_visible()
+    expect(retry).to_be_enabled()
+    page.keyboard.press("Escape")
+    expect(counter.locator("strong")).to_have_text(f"2 / {total}")
+    locate('[data-tab="defi"]').click()
+    url = "https://fluid.io/sui/lending/usdc?mode=deposit"
+    locate("#query").fill(url)
+    match = locate('#results [data-open="fluid-35410fb0"]')
+    expect(match).to_be_visible()
+    match.click()
+    expect(dialog.locator(".quoteCard .yield")).to_have_text("8.99%*")
+    expect(dialog.locator(".quoteCard")).to_contain_text("0.59 + 8.40")
+    expect(dialog.locator(".quoteCard .unit")).to_have_text("APR")
+    expect(dialog.locator(".compact-actions a.primary")).to_have_attribute("href", url)
+    expect(dialog.locator(".rewardSource")).to_have_attribute(
+        "href", "https://app.merkl.xyz/opportunities/9209895411456244339"
+    )
+    payload = db.read()
+    personal = next(m["quote"] for m in payload["markets"] if m["id"] == extra_id)
+    assert personal["rate"] == 0.59 and personal["possible"] == 8.99
+    page.keyboard.press("Escape")
+    print("PASS  Fluid Sui public total, components, deposit link and personal base")
+    print("PASS  update history, three entry points, partial data, retry and open-dialog polling")
+
+
 def run(browser, folder):
     errors = []
     with local_app(folder) as (url, feed, db, clock):
@@ -349,6 +467,7 @@ def run(browser, folder):
             settings_and_backup(page, db, folder)
             comparison(page, feed, db, clock)
             localized_views(page)
+            update_status(page, feed, db, clock)
         finally:
             page.close()
         if errors:

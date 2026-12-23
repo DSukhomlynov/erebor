@@ -149,8 +149,8 @@ export const ui = Object.freeze({
     'Restrictions vary by region, amount and account status. Check your account for eligibility.',
   ),
   bonusTerms: t(
-    '* Бонус требует проверки. До подтверждения в портфеле учитывается только база. Прочерк означает отсутствие данных. Для условных наград до подтверждения изменение и среднее считаются по базе при наличии истории.',
-    '* Check your eligibility for rewards. Until confirmed, the forecast uses the base rate. A dash means no data. For unconfirmed rewards, changes and averages use base rates when history is available.',
+    '* Бонус требует проверки. До подтверждения в портфеле учитывается только база. Прочерк означает отсутствие данных. Изменение и среднее скрыты, если история несопоставима с показанной ставкой.',
+    '* Check your eligibility for rewards. Until confirmed, the forecast uses the base rate. A dash means no data. Changes and averages are hidden when history and the displayed rate are not comparable.',
   ),
   of: t('из', 'of'),
   rateSortInfo: t('APR и APY сортируются раздельно.', 'APR and APY are sorted separately.'),

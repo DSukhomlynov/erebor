@@ -38,6 +38,12 @@ _PAGES = {
     "Binance": "https://www.binance.com/en/earn/simple-earn",
     "Binance USDT": "https://www.binance.com/en/earn/usdt",
 }
+# Public storefronts independently checked by the full scan. The detail
+# pages have their own pinned URLs and an asset-specific parser.
+_DETAILS = {
+    "Bybit Easy Earn": ("Bybit", "https://www.bybit.com/en/earn/easy-earn/"),
+    "Binance USDC": ("Binance", "https://www.binance.com/en/earn/usdc"),
+}
 _LIMIT = 4 * 1024 * 1024
 _MAX_AGE = 15 * 60  # transport cache or API response age, not article publication
 _SKEW = 5 * 60
@@ -177,8 +183,13 @@ def _object(pairs):
 
 
 def _download(source, rows):
-    url = _API.get(source) or _PAGES[source]
-    if source in _PAGES and any(r["url"] != url for r in rows):
+    if source in _DETAILS:
+        primary, url = _DETAILS[source]
+        if not rows or any(r.get("liveSource") != primary for r in rows):
+            raise ValueError("Unexpected product")
+    else:
+        url = _API.get(source) or _PAGES[source]
+    if source not in _API and any(r["url"] != url for r in rows):
         raise ValueError("Unexpected product page")
     req = Request(
         url,
@@ -235,12 +246,27 @@ def _limits(start, stop, asset, *, formatted=False):
     }
 
 
+def coverage(row, q):
+    """What was actually observed? Neither a tier ceiling nor a loan is a base rate."""
+    if q.get("indicative"):
+        return "reference"
+    if row["term"]:
+        return "fixed"
+    if q.get("promoDays"):
+        return "promo_total"
+    if row.get("liveSource") == "Bybit" and q.get("base") is not None:
+        return "base_only"
+    if q.get("conditional"):
+        return "conditional"
+    return "published"
+
+
 def _quote(row, value, limit=None, unit="APR", **extras):
     pct = float(_number(value))
     if not 0 <= pct <= 1000:
         raise ValueError("Invalid rate")
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    return {
+    quote = {
         "rate": pct,
         "unit": unit,
         "base": None,
@@ -255,6 +281,8 @@ def _quote(row, value, limit=None, unit="APR", **extras):
         "snapshot": False,
         **extras,
     }
+    quote["coverage"] = coverage(row, quote)
+    return quote
 
 
 def _unique(items):
@@ -317,7 +345,29 @@ def _bybit(data, row):
         return
     pct = match[1]
     limit, amounts = _limits(item["minStakeAmount"], item["maxStakeAmount"], asset)
-    return _quote(row, pct, limit + " · без промобонусов", base=float(pct), **amounts)
+    # bonusEvents[].apr describes *yesterday*, never add it to today's APR.
+    return _quote(
+        row,
+        pct,
+        limit + " · без промобонусов",
+        base=float(pct),
+        previousBonusReported=bool(item.get("bonusEvents")),
+        **amounts,
+    )
+
+
+def _bybit_page(text, row):
+    """A combined headline may advertise a 2-day promotion. Only read its open flex child."""
+    table = _section(text, "Coins Duration APR Action ", "FAQ")
+    asset = _asset(row["asset"])
+    pattern = rf"{asset} Flexible(?:/Fixed)? {_RANGE} {asset} Flexible {_RATE} Invest Now\b"
+    match = _offer(pattern, table, "Invest Now ", "Sold Out ")
+    if (
+        match
+        and _number(match[1]) <= _number(match[3]) <= _number(match[2] or match[1])
+        and _single(rf"{asset} Flexible {_RATE} Invest Now\b", table)
+    ):
+        return _quote(row, match[3], source="Bybit · витрина", conditional=True)
 
 
 def _gate_fixed(data, row):
@@ -461,7 +511,8 @@ def _binance_coin(text, row):
     asset = row["asset"]
     section = _section(text, f"Popular {asset} Products ", "Calculate your crypto earnings")
     headline = re.match(
-        rf"Coins Est\. APR Duration {asset} {_RANGE} Flexible(?:/Locked)? ", section
+        rf"(?:Yield Arena )?Coins Est\. APR Duration {asset} {_RANGE} Flexible(?:/Locked)? ",
+        section,
     )
     if not headline:
         return
@@ -471,7 +522,8 @@ def _binance_coin(text, row):
         and match.start() == headline.end()
         and _number(headline[1]) <= _number(match[1]) <= _number(headline[2] or headline[1])
     ):
-        return _quote(row, match[1], conditional=True)
+        provider = "Binance USDC" if row["asset"] == "USDC" else row["liveSource"]
+        return _quote(row, match[1], conditional=True, source=provider)
 
 
 def _flexible(text, row):
@@ -512,9 +564,60 @@ _PARSE = {
     "Binance": _flexible,
     "Binance USDT": _binance_coin,
 }
+_DETAIL_PARSE = {"Bybit Easy Earn": _bybit_page, "Binance USDC": _binance_coin}
 
 
-def _load(source, rows):
+def _discover(source, feed, rows):
+    """Bounded discovery on the same public feed. Never create or subscribe to a card.
+
+    Require a parseable product, not a ticker in a menu. Exclude aggregate loan
+    references, fixed products requiring curated IDs and coin-specific pages.
+    """
+    if source in ("OKX", "Gate Fixed", "Binance USDT", "Binance USDC"):
+        return []
+    if source == "Bybit":
+        symbols = (p.get("coin") for p in feed["result"]["list"] if isinstance(p, dict))
+    elif source == "Kraken":
+        symbols = re.findall(r"How much can I earn on ([a-zA-Z0-9]{1,14})\?", feed)
+    else:
+        symbols = re.findall(r"(?<!\S)([A-Za-z0-9]{1,14})(?= )", feed)
+    # Discovery is a shortlist for review. In particular, country eligibility
+    # and asset identity have not been established for a newly observed name.
+    known = {r["asset"].upper() for r in rows}
+    candidates = sorted(
+        {
+            name
+            for name in symbols
+            if isinstance(name, str)
+            and re.fullmatch(r"[A-Za-z0-9]{1,14}", name)
+            and re.search(r"USD|EUR|^(?:DAI|GHO|FRAX)$", name.upper())
+            and name.upper() not in known
+        }
+    )
+    found = []
+    parse = _DETAIL_PARSE.get(source) or _PARSE[source]
+    for name in candidates[:64]:
+        try:
+            quote = parse(feed, {**rows[0], "asset": name})
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+            continue
+        if quote:
+            found.append(
+                {
+                    "venue": rows[0]["protocol"],
+                    "feed": source,
+                    "asset": name,
+                    "url": rows[0]["url"],
+                    "rate": quote["rate"],
+                    "unit": quote["unit"],
+                    "coverage": quote["coverage"],
+                    "status": "review",
+                }
+            )
+    return found
+
+
+def _load(source, rows, observation=None):
     try:
         feed = _download(source, rows)
     except (HTTPError, _UnexpectedStatus) as exc:
@@ -528,10 +631,17 @@ def _load(source, rows):
         return {}, [f"{source} · ответ устарел или время источника неверно."]
     except (OSError, HTTPException, ValueError, RecursionError, AssertionError):
         return {}, [f"{source} · ответ не получен или не распознан."]
+    if observation is not None:
+        observation["received"] = True
+        try:
+            observation["candidates"] = _discover(source, feed, rows)
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+            observation["discoveryError"] = True
     quotes = {}
+    parse = _DETAIL_PARSE.get(source) or _PARSE[source]
     for row in rows:
         try:
-            value = _PARSE[source](feed, row)
+            value = parse(feed, row)
         except (ValueError, KeyError, TypeError, AttributeError, IndexError):
             value = None
         if value is not None:
@@ -545,20 +655,91 @@ def _load(source, rows):
     return quotes, messages
 
 
-def refresh():
-    """One public request per feed. A failed source cannot supply a zero rate."""
+def _reconcile(quotes, detail, api_received):
+    """Never derive a bonus by subtracting rates sampled at different times."""
+    for key, advertised in detail.items():
+        original = quotes.get(key)
+        if not original:
+            # Never replace a rejected closed, duplicate or malformed API product
+            # with a marketing figure. A failed feed may still have an independent
+            # public offer, explicitly conditional and ineligible for rate alerts.
+            if not api_received:
+                quotes[key] = advertised
+            continue
+        if original["coverage"] == "base_only":
+            if advertised["rate"] < original["rate"]:
+                original.update(
+                    crossCheck="conflict", storefrontRate=advertised["rate"], conditional=True
+                )
+                continue
+            advertised.update(
+                apiBase=original["rate"],
+                previousBonusReported=original["previousBonusReported"],
+                crossCheck="base_and_storefront",
+            )
+            quotes[key] = advertised
+        elif advertised["rate"] == original["rate"]:
+            original["crossCheck"] = "matched"
+        else:
+            # The asset page identifies Simple Earn, unlike the list headline.
+            # Show the discrepancy; do not pick the higher number or add them.
+            advertised.update(crossCheck="conflict", listingRate=original["rate"])
+            quotes[key] = advertised
+
+
+def refresh(*, scan=False, inventory=None, only=None):
+    """One public request per feed. A failed source cannot supply a zero rate.
+
+    scan=True includes independent storefront checks. Pass an empty inventory
+    to obtain a separate feed-level audit, without introducing unreviewed rows.
+    only accepts known catalogue IDs; no URL or account data comes from the UI.
+    """
     groups = defaultdict(list)
-    for row in catalog():
-        if row.get("liveSource") in _PARSE:
+    catalogue = catalog()
+    for row in catalogue:
+        if row.get("liveSource") in _PARSE and (only is None or row["id"] in only):
             groups[row["liveSource"]].append(row)
-    quotes, messages = {}, []
+    if scan:
+        for name, (primary, url) in _DETAILS.items():
+            if groups.get(primary):
+                groups[name] = [dict(row, url=url) for row in groups[primary]]
+    observations = {
+        name: {
+            "venue": rows[0]["protocol"],
+            "feed": name,
+            "received": False,
+            "url": _API.get(name) or rows[0]["url"],
+            "expected": len(rows),
+        }
+        for name, rows in groups.items()
+    }
+    quotes, messages, details = {}, [], {}
     with ThreadPoolExecutor(max_workers=9, thread_name_prefix="cex") as pool:
-        tasks = {source: pool.submit(_load, source, rows) for source, rows in groups.items()}
+        tasks = {
+            source: pool.submit(_load, source, rows, observations[source] if scan else None)
+            for source, rows in groups.items()
+        }
         for source, job in tasks.items():
             try:
                 updates, warnings = job.result()
+            except Exception:  # noqa: BLE001 - isolate one provider without exposing response data
+                updates, warnings = {}, [f"{source} · обновление недоступно."]
+            observations[source].update(matched=len(updates), warnings=warnings)
+            if source in _DETAILS:
+                details[source] = updates
+            else:
                 quotes.update(updates)
                 messages.extend(warnings)
-            except Exception:  # noqa: BLE001 - isolate one provider without exposing response data
-                messages.append(f"{source} · обновление недоступно.")
+    for source, updates in details.items():
+        primary = _DETAILS[source][0]
+        _reconcile(quotes, updates, observations[primary]["received"])
+    if inventory is not None:
+        listed = {(row["protocol"], row["asset"].upper()) for row in catalogue}
+        inventory["candidates"] = [
+            item
+            for entry in observations.values()
+            for item in entry.pop("candidates", [])
+            if (item["venue"], item["asset"].upper()) not in listed
+        ]
+        inventory["feeds"] = list(observations.values())
     return quotes, messages

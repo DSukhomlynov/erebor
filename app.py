@@ -20,7 +20,7 @@ import defi
 import exchanges
 import pegs
 import telegram_delivery as tg
-from storage import Conflict, Database, encode, iso, require
+from storage import Conflict, Database, encode, epoch, iso, require
 
 WEB = Path(__file__).resolve().parent / "web"
 FILES = {"/": ("index.html", "text/html")}
@@ -54,8 +54,19 @@ class Monitor:
         self.last_error = ""
         self.token = secrets.token_urlsafe(32)
         self.cache = {}
+        self.discoveries = []
         self.chart_lock = threading.BoundedSemaphore(3)
         self.by_id = {d["id"]: d for d in db.catalogue}
+
+    def new_offers(self):
+        # Review-only, in memory, never enters the ledger, notes, alerts or history.
+        now = time.time()
+        return [
+            d
+            for d in self.discoveries
+            if -300 <= now - epoch(d["at"]) < 5400
+            and (not d.get("bonusEnd") or epoch(d["bonusEnd"]) > now)
+        ]
 
     def status(self):
         return dict(
@@ -92,21 +103,25 @@ class Monitor:
                 self.last_error = f"Не удалось записать обновление ({type(exc).__name__})"
             self.stop.wait(10)
 
-    def start(self, automatic=False):
+    def start(self, automatic=False, retry=False):
         with self.lock:
             now = time.time()
             if self.offline or self.running or 0 <= now - self.last_start < 30:
                 return False
+            targets = self.db.retry_ids() if retry else None
+            if retry and not targets:
+                return False
+            previous_start, previous_next = self.last_start, self.next_check
             self.running = True
             self.last_start = now
-            # Manual checks between ticks do not postpone the hourly schedule.
-            if automatic or self.next_check <= now:
+            # A retry never replaces a full scan, even if the hourly check is due.
+            if not retry and (automatic or self.next_check <= now):
                 self.next_check = now + HOUR
             try:
-                threading.Thread(target=self.refresh, daemon=True).start()
+                threading.Thread(target=self.refresh, args=(targets,), daemon=True).start()
             except RuntimeError:
                 self.running = False
-                self.next_check = now
+                self.last_start, self.next_check = previous_start, previous_next
                 raise
             return True
 
@@ -151,7 +166,7 @@ class Monitor:
             )
             return "sent" if tg.send(auth, message) else "failed"
 
-    def refresh(self):
+    def refresh(self, only=None):
         if self.offline:
             return
         self.last_error = ""
@@ -160,10 +175,16 @@ class Monitor:
             errors = []
             prices = {}
             with ThreadPoolExecutor(max_workers=3) as pool:
-                tasks = {
-                    pool.submit(m.refresh): name
-                    for m, name in ((defi, "DeFi"), (exchanges, "Биржи"), (pegs, "Котировки"))
-                }
+                protocols, venues = {}, {}
+                defi_args = {"inventory": protocols} if only is None else {"only": only}
+                cex_args = {"inventory": venues} if only is None else {"only": only}
+                tasks = {}
+                if only is None or any(self.by_id[i]["kind"] == "defi" for i in only):
+                    tasks[pool.submit(defi.refresh, **defi_args)] = "DeFi"
+                if only is None or any(self.by_id[i]["kind"] == "cex" for i in only):
+                    tasks[pool.submit(exchanges.refresh, scan=True, **cex_args)] = "Биржи"
+                if only is None:
+                    tasks[pool.submit(pegs.refresh)] = "Котировки"
                 for task in as_completed(tasks):
                     try:
                         if tasks[task] == "Котировки":
@@ -178,7 +199,22 @@ class Monitor:
                         errors.extend(warnings)
                     except Exception as exc:
                         errors.append(f"{tasks[task]} · сбой источника ({type(exc).__name__})")
-            n = self.db.record(quotes, errors, prices)
+            n = self.db.record(quotes, errors, prices, only=only)
+            if only is None:
+                extras = {
+                    (c["venue"], c["asset"]): dict(
+                        protocol=c["venue"],
+                        asset=c["asset"],
+                        at=iso(),
+                        chain="CEX",
+                        unit=c["unit"],
+                        rate=c["rate"],
+                        conditional=c["coverage"] == "conditional",
+                    )
+                    for c in venues.get("candidates", [])
+                    if c["coverage"] in ("published", "conditional")
+                }
+                self.discoveries = [*protocols.get("candidates", []), *extras.values()][:100]
             print(f"[{iso()}] {n} updated, {len(errors)} warnings.", flush=True)
         except Exception as exc:
             self.last_error = f"Не удалось записать обновление ({type(exc).__name__})"
@@ -272,7 +308,9 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size))
             require(isinstance(payload, dict))
             if path == "/api/refresh":
-                return self.reply(200, dict(started=app.start(), **app.status()))
+                retry = payload.get("retry", False)
+                require(type(retry) is bool)
+                return self.reply(200, dict(started=app.start(retry=retry), **app.status()))
             if path == "/api/telegram":
                 return self.reply(200, {"ok": app.set_delivery(payload.get("on"))})
             if path == "/api/telegram/test":
@@ -296,7 +334,9 @@ class Handler(BaseHTTPRequestHandler):
                     rev = app.db.save(payload["rev"], payload["state"])
                 return self.reply(200, {"rev": rev})
         elif path == "/api/state":
-            return self.reply(200, dict(**app.db.read(), sync=app.status()))
+            return self.reply(
+                200, dict(**app.db.read(), sync=app.status(), discoveries=app.new_offers())
+            )
         elif path == "/api/sync":
             return self.reply(200, app.status())
         elif path == "/api/backup":

@@ -1,6 +1,7 @@
 [
   {
     "id": "aave-v3-aa70268e",
+    "depositUrl": "https://app.aave.com/reserve-overview/?marketName=proto_mainnet_v3&underlyingAsset=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
     "kind": "defi",
     "protocol": "Aave V3",
     "chain": "Ethereum",
@@ -40,6 +41,7 @@
   },
   {
     "id": "aave-v3-f981a304",
+    "depositUrl": "https://app.aave.com/reserve-overview/?marketName=proto_mainnet_v3&underlyingAsset=0xdAC17F958D2ee523a2206206994597C13D831ec7",
     "kind": "defi",
     "protocol": "Aave V3",
     "chain": "Ethereum",
@@ -79,6 +81,7 @@
   },
   {
     "id": "aave-v3-3665ee7e",
+    "depositUrl": "https://app.aave.com/reserve-overview/?marketName=proto_mainnet_v3&underlyingAsset=0x6B175474E89094C44Da98b954EedeAC495271d0F",
     "kind": "defi",
     "protocol": "Aave V3",
     "chain": "Ethereum",
@@ -118,6 +121,7 @@
   },
   {
     "id": "aave-v3-d118f505",
+    "depositUrl": "https://app.aave.com/reserve-overview/?marketName=proto_mainnet_v3&underlyingAsset=0x6c3ea9036406852006290770BEdFcAbA0e23A0e8",
     "kind": "defi",
     "protocol": "Aave V3",
     "chain": "Ethereum",
@@ -157,6 +161,7 @@
   },
   {
     "id": "aave-v3-bdcf8682",
+    "depositUrl": "https://app.aave.com/reserve-overview/?marketName=proto_mainnet_v3&underlyingAsset=0x1aBaEA1f7C830bD89Acc67eC4af516284b1bC33c",
     "kind": "defi",
     "protocol": "Aave V3",
     "chain": "Ethereum",
@@ -196,6 +201,7 @@
   },
   {
     "id": "aave-v3-7e0661bf",
+    "depositUrl": "https://app.aave.com/reserve-overview/?marketName=proto_base_v3&underlyingAsset=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
     "kind": "defi",
     "protocol": "Aave V3",
     "chain": "Base",
@@ -235,6 +241,7 @@
   },
   {
     "id": "aave-v3-d9fa8e14",
+    "depositUrl": "https://app.aave.com/reserve-overview/?marketName=proto_arbitrum_v3&underlyingAsset=0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
     "kind": "defi",
     "protocol": "Aave V3",
     "chain": "Arbitrum",
@@ -274,6 +281,7 @@
   },
   {
     "id": "aave-v3-e338c687",
+    "depositUrl": "https://app.aave.com/reserve-overview/?marketName=proto_plasma_v3&underlyingAsset=0xB8CE59FC3717ada4C02eaDF9682A9e934F625ebb",
     "kind": "defi",
     "protocol": "Aave V3",
     "chain": "Plasma",
@@ -317,6 +325,7 @@
   },
   {
     "id": "aave-v3-3a6cc030",
+    "depositUrl": "https://app.aave.com/reserve-overview/?marketName=proto_arbitrum_v3&underlyingAsset=0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
     "kind": "defi",
     "protocol": "Aave V3",
     "chain": "Arbitrum",
@@ -356,6 +365,7 @@
   },
   {
     "id": "aave-v3-e6692d08",
+    "depositUrl": "https://app.aave.com/reserve-overview/?marketName=proto_avalanche_v3&underlyingAsset=0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7",
     "kind": "defi",
     "protocol": "Aave V3",
     "chain": "Avalanche",
@@ -395,6 +405,7 @@
   },
   {
     "id": "aave-v4-6d36657a",
+    "depositUrl": "https://pro.aave.com/explore/reserve/ethereum/global-dollar/maple-syrupusdg/USDG?tab=earn",
     "kind": "defi",
     "protocol": "Aave V4",
     "chain": "Ethereum",
@@ -441,6 +452,7 @@
   },
   {
     "id": "aave-v4-fd57ccf3",
+    "depositUrl": "https://pro.aave.com/explore/reserve/base/coinbase-stocks/coinbase-stocks/USDC?tab=earn",
     "kind": "defi",
     "protocol": "Aave V4",
     "chain": "Base",
@@ -487,6 +499,7 @@
   },
   {
     "id": "aave-v4-e57ec8fc",
+    "depositUrl": "https://pro.aave.com/explore/reserve/avalanche/core/main/USDT?tab=earn",
     "kind": "defi",
     "protocol": "Aave V4",
     "chain": "Avalanche",
@@ -533,6 +546,7 @@
   },
   {
     "id": "aave-v4-22323e90",
+    "depositUrl": "https://pro.aave.com/explore/reserve/avalanche/core/main/USDC?tab=earn",
     "kind": "defi",
     "protocol": "Aave V4",
     "chain": "Avalanche",
@@ -576,6 +590,7 @@
   },
   {
     "id": "aave-v4-e09ce053",
+    "depositUrl": "https://pro.aave.com/explore/reserve/arc/core/main/USDC?tab=earn",
     "kind": "defi",
     "protocol": "Aave V4",
     "chain": "Arc",
@@ -619,6 +634,7 @@
   },
   {
     "id": "compound-iii-7da72d09",
+    "depositUrl": "https://app.compound.xyz/markets",
     "kind": "defi",
     "protocol": "Compound III",
     "chain": "Ethereum",
@@ -630,7 +646,7 @@
     "risk": "Если спрос на займы резко вырастет, вывод крупной суммы может замедлиться.",
     "status": "watch",
     "term": 0,
-    "infoUrl": "https://docs.compound.finance/",
+    "infoUrl": "https://www.comp.xyz/t/8337",
     "quote": {
       "rate": 2.45498,
       "base": 2.45498,
@@ -657,6 +673,7 @@
   },
   {
     "id": "compound-iii-f4d5b566",
+    "depositUrl": "https://app.compound.xyz/markets",
     "kind": "defi",
     "protocol": "Compound III",
     "chain": "Ethereum",
@@ -668,7 +685,7 @@
     "risk": "При выводе в другой актив учитывай курс USDT и стоимость обмена.",
     "status": "watch",
     "term": 0,
-    "infoUrl": "https://docs.compound.finance/",
+    "infoUrl": "https://www.comp.xyz/t/8337",
     "quote": {
       "rate": 2.46515,
       "base": 2.46515,
@@ -695,6 +712,7 @@
   },
   {
     "id": "compound-iii-d9c395b9",
+    "depositUrl": "https://app.compound.xyz/markets",
     "kind": "defi",
     "protocol": "Compound III",
     "chain": "Arbitrum",
@@ -733,6 +751,7 @@
   },
   {
     "id": "compound-iii-85247b13",
+    "depositUrl": "https://app.compound.xyz/markets",
     "kind": "defi",
     "protocol": "Compound III",
     "chain": "Arbitrum",
@@ -771,6 +790,7 @@
   },
   {
     "id": "compound-iii-0c8567f8",
+    "depositUrl": "https://app.compound.xyz/markets",
     "kind": "defi",
     "protocol": "Compound III",
     "chain": "Base",
@@ -1199,6 +1219,8 @@
   },
   {
     "id": "morpho-v2-8c3250f0",
+    "merklId": "7456748287019680476",
+    "localHistoryOnly": true,
     "kind": "defi",
     "protocol": "Morpho V2",
     "chain": "Stable Mainnet",
@@ -1278,6 +1300,7 @@
   },
   {
     "id": "fluid-4438dabc",
+    "depositUrl": "https://fluid.io/1/lending/usdc?mode=deposit",
     "kind": "defi",
     "protocol": "Fluid",
     "chain": "Ethereum",
@@ -1315,6 +1338,7 @@
   },
   {
     "id": "fluid-4e8cc592",
+    "depositUrl": "https://fluid.io/1/lending/usdt?mode=deposit",
     "kind": "defi",
     "protocol": "Fluid",
     "chain": "Ethereum",
@@ -1352,6 +1376,7 @@
   },
   {
     "id": "fluid-4c45cc9e",
+    "depositUrl": "https://fluid.io/42161/lending/usdc?mode=deposit",
     "kind": "defi",
     "protocol": "Fluid",
     "chain": "Arbitrum",
@@ -1401,6 +1426,10 @@
     "status": "watch",
     "term": 0,
     "infoUrl": "https://fluid.io/sui/lending",
+    "depositUrl": "https://fluid.io/sui/lending/usdc?mode=deposit",
+    "incentiveId": "9209895411456244339",
+    "campaignUrl": "https://app.merkl.xyz/opportunities/sui/FLUID_SUI_LENDING/8fe9e6e80431c694",
+    "localHistoryOnly": true,
     "quote": {
       "source": "Fluid · Sui",
       "at": "2026-12-23T01:45:31Z",
@@ -1428,6 +1457,7 @@
   },
   {
     "id": "fluid-9f9b14d8",
+    "depositUrl": "https://fluid.io/42161/lending/usdt-4a03f37e7d3fc243e3f99341d36f4b829bee5e03?mode=deposit",
     "kind": "defi",
     "protocol": "Fluid",
     "chain": "Arbitrum",
@@ -1465,6 +1495,7 @@
   },
   {
     "id": "fluid-578cffd4",
+    "depositUrl": "https://fluid.io/1/lending/gho?mode=deposit",
     "kind": "defi",
     "protocol": "Fluid",
     "chain": "Ethereum",
@@ -1506,6 +1537,7 @@
   },
   {
     "id": "fluid-21e972fb",
+    "depositUrl": "https://fluid.io/9745/lending/usdt0?mode=deposit",
     "kind": "defi",
     "protocol": "Fluid",
     "chain": "Plasma",
@@ -1543,6 +1575,7 @@
   },
   {
     "id": "fluid-7372edda",
+    "depositUrl": "https://fluid.io/8453/lending/usdc?mode=deposit",
     "kind": "defi",
     "protocol": "Fluid",
     "chain": "Base",
@@ -1580,6 +1613,7 @@
   },
   {
     "id": "fluid-18e2bbf0",
+    "depositUrl": "https://fluid.io/8453/lending/eurc?mode=deposit",
     "kind": "defi",
     "protocol": "Fluid",
     "chain": "Base",
@@ -1617,6 +1651,7 @@
   },
   {
     "id": "fluid-de1e601d",
+    "depositUrl": "https://fluid.io/1/lending/usdtb?mode=deposit",
     "kind": "defi",
     "protocol": "Fluid",
     "chain": "Ethereum",
@@ -1654,6 +1689,7 @@
   },
   {
     "id": "sky-d8c4eff5",
+    "depositUrl": "https://app.sky.money/earn/savings",
     "kind": "defi",
     "protocol": "Sky",
     "chain": "Ethereum",
@@ -1691,6 +1727,7 @@
   },
   {
     "id": "sky-3637ce7b",
+    "depositUrl": "https://app.sky.money/earn/savings",
     "kind": "defi",
     "protocol": "Sky",
     "chain": "Arbitrum",
@@ -1728,6 +1765,7 @@
   },
   {
     "id": "sky-aa2d08c0",
+    "depositUrl": "https://app.sky.money/earn/savings",
     "kind": "defi",
     "protocol": "Sky",
     "chain": "Base",
@@ -1801,6 +1839,7 @@
   },
   {
     "id": "sky-4d87430b",
+    "depositUrl": "https://app.sky.money/earn/rewards/0x4E41488C19cD35EB4de3083Fc3e204854c75c86a",
     "kind": "defi",
     "protocol": "Sky",
     "chain": "Ethereum",
@@ -1839,6 +1878,7 @@
   },
   {
     "id": "sky-9f71f0fd",
+    "depositUrl": "https://app.sky.money/earn/stusds",
     "kind": "defi",
     "protocol": "Sky",
     "chain": "Ethereum",
@@ -1877,6 +1917,7 @@
   },
   {
     "id": "spark-savings-a5d67f7e",
+    "depositUrl": "https://app.spark.finance/savings",
     "kind": "defi",
     "protocol": "Spark Savings",
     "chain": "Ethereum",
@@ -1914,6 +1955,7 @@
   },
   {
     "id": "spark-savings-c5c74dd1",
+    "depositUrl": "https://app.spark.finance/savings",
     "kind": "defi",
     "protocol": "Spark Savings",
     "chain": "Ethereum",
@@ -1951,6 +1993,7 @@
   },
   {
     "id": "spark-savings-4847e5be",
+    "depositUrl": "https://app.spark.finance/savings",
     "kind": "defi",
     "protocol": "Spark Savings",
     "chain": "X Layer",
@@ -1988,6 +2031,7 @@
   },
   {
     "id": "spark-savings-68036e16",
+    "depositUrl": "https://app.spark.finance/savings",
     "kind": "defi",
     "protocol": "Spark Savings",
     "chain": "X Layer",
@@ -2025,6 +2069,7 @@
   },
   {
     "id": "spark-savings-64cc3eff",
+    "depositUrl": "https://app.spark.finance/savings",
     "kind": "defi",
     "protocol": "Spark Savings",
     "chain": "Arbitrum",
@@ -2062,6 +2107,7 @@
   },
   {
     "id": "spark-savings-4d33c615",
+    "depositUrl": "https://app.spark.finance/savings",
     "kind": "defi",
     "protocol": "Spark Savings",
     "chain": "Ethereum",
@@ -2099,6 +2145,7 @@
   },
   {
     "id": "spark-savings-a1371c8f",
+    "depositUrl": "https://app.spark.finance/savings",
     "kind": "defi",
     "protocol": "Spark Savings",
     "chain": "Robinhood Chain",
@@ -2136,6 +2183,7 @@
   },
   {
     "id": "euler-v2-ea1a5fae",
+    "depositUrl": "https://app.euler.finance/lend/0xF26c68e6D26F725858e7CC353Ee30E43AdF0b732?network=ethereum",
     "kind": "defi",
     "protocol": "Euler V2",
     "chain": "Ethereum",
@@ -2176,6 +2224,7 @@
   },
   {
     "id": "euler-v2-17aa6528",
+    "depositUrl": "https://app.euler.finance/lend/0x06047833d9aAC144f7F4e9B8234D2c7DDA1a8BAf?network=monad",
     "kind": "defi",
     "protocol": "Euler V2",
     "chain": "Monad",
@@ -2219,6 +2268,7 @@
   },
   {
     "id": "euler-v2-72edd719",
+    "depositUrl": "https://app.euler.finance/lend/0x01864aE3c7d5f507cC4c24cA67B4CABbDdA37EcD?network=ethereum",
     "kind": "defi",
     "protocol": "Euler V2",
     "chain": "Ethereum",
@@ -2259,6 +2309,7 @@
   },
   {
     "id": "euler-v2-b3836ef0",
+    "depositUrl": "https://app.euler.finance/lend/0x1905EDDF5943ef6C92Ccf1469bd40fC2cB4A77b0?network=monad",
     "kind": "defi",
     "protocol": "Euler V2",
     "chain": "Monad",
@@ -2299,6 +2350,7 @@
   },
   {
     "id": "euler-v2-1e8a842b",
+    "depositUrl": "https://app.euler.finance/lend/0x57c582346B7d49A46Af3745A8278917D1c1311b8?network=plasma",
     "kind": "defi",
     "protocol": "Euler V2",
     "chain": "Plasma",
@@ -2339,6 +2391,7 @@
   },
   {
     "id": "euler-v2-34320b49",
+    "depositUrl": "https://app.euler.finance/lend/0x4a798Ef3A5846Af8E04de317dD7F3612A47FFa99?network=monad",
     "kind": "defi",
     "protocol": "Euler V2",
     "chain": "Monad",
@@ -2382,6 +2435,7 @@
   },
   {
     "id": "euler-v2-4d48ed69",
+    "depositUrl": "https://app.euler.finance/lend/0xd001f0a15D272542687b2677BA627f48A4333b5d?network=ethereum",
     "kind": "defi",
     "protocol": "Euler V2",
     "chain": "Ethereum",
@@ -2422,6 +2476,7 @@
   },
   {
     "id": "suilend-2553b402",
+    "depositUrl": "https://suilend.fi/lend/main-pool/USDC",
     "kind": "defi",
     "protocol": "Suilend",
     "chain": "Sui",
@@ -2466,6 +2521,7 @@
   },
   {
     "id": "suilend-5ace5e93",
+    "depositUrl": "https://suilend.fi/lend/main-pool/USDsui",
     "kind": "defi",
     "protocol": "Suilend",
     "chain": "Sui",
@@ -2510,6 +2566,7 @@
   },
   {
     "id": "suilend-44bc96c2",
+    "depositUrl": "https://suilend.fi/lend/bitwise/USDC",
     "kind": "defi",
     "protocol": "Suilend",
     "chain": "Sui",
@@ -2552,6 +2609,7 @@
   },
   {
     "id": "suilend-ffd5fc4e",
+    "depositUrl": "https://suilend.fi/lend/ember-market/USDC",
     "kind": "defi",
     "protocol": "Suilend",
     "chain": "Sui",
@@ -2597,6 +2655,7 @@
   },
   {
     "id": "kamino-lend-d2141a59",
+    "depositUrl": "https://kamino.com/earn/lend/7u3HeHxYDLhnCoErrtycNokbQYbWGzLs6JSDqGAv5PfF/D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59",
     "kind": "defi",
     "protocol": "Kamino Lend",
     "chain": "Solana",
@@ -2639,6 +2698,7 @@
   },
   {
     "id": "kamino-lend-546b3c0c",
+    "depositUrl": "https://kamino.com/earn/lend/7u3HeHxYDLhnCoErrtycNokbQYbWGzLs6JSDqGAv5PfF/H3t6qZ1JkguCNTi9uzVKqQ7dvt2cum4XiXWom6Gn5e5S",
     "kind": "defi",
     "protocol": "Kamino Lend",
     "chain": "Solana",
@@ -2681,6 +2741,7 @@
   },
   {
     "id": "kamino-lend-cfced7e4",
+    "depositUrl": "https://kamino.com/borrow/reserve/6WEGfej9B9wjxRs6t4BYpb9iCXd8CpTpJ8fVSNzHCC5y/92qeAka3ZzCGPfJriDXrE7tiNqfATVCAM6ZjjctR3TrS",
     "kind": "defi",
     "protocol": "Kamino Lend",
     "chain": "Solana",
@@ -2723,6 +2784,7 @@
   },
   {
     "id": "kamino-lend-36f636df",
+    "depositUrl": "https://kamino.com/earn/lend/sentora-pyusd",
     "kind": "defi",
     "protocol": "Kamino Lend",
     "chain": "Solana",
@@ -2763,6 +2825,7 @@
   },
   {
     "id": "kamino-lend-ca537616",
+    "depositUrl": "https://kamino.com/borrow/reserve/47tfyEG9SsdEnUm9cw5kY9BXngQGqu3LBoop9j5uTAv8/AYL4LMc4ZCVyq3Z7XPJGWDM4H9PiWjqXAAuuHBEGVR2Z",
     "kind": "defi",
     "protocol": "Kamino Lend",
     "chain": "Solana",
@@ -2806,6 +2869,7 @@
   },
   {
     "id": "kamino-lend-d43d4478",
+    "depositUrl": "https://kamino.com/borrow/reserve/47tfyEG9SsdEnUm9cw5kY9BXngQGqu3LBoop9j5uTAv8/JBmLCoKqjdKSStK45onRqe6U6sxVgSpdXoeXe4h7NwJw",
     "kind": "defi",
     "protocol": "Kamino Lend",
     "chain": "Solana",
@@ -2849,6 +2913,7 @@
   },
   {
     "id": "jupiter-lend-d783c8df",
+    "depositUrl": "https://jup.ag/lend/earn/USDC/deposit",
     "kind": "defi",
     "protocol": "Jupiter Lend",
     "chain": "Solana",
@@ -2887,6 +2952,7 @@
   },
   {
     "id": "jupiter-lend-a2fbc7ec",
+    "depositUrl": "https://jup.ag/lend/earn/USDT/deposit",
     "kind": "defi",
     "protocol": "Jupiter Lend",
     "chain": "Solana",
@@ -2925,6 +2991,7 @@
   },
   {
     "id": "jupiter-lend-c4d22a9b",
+    "depositUrl": "https://jup.ag/lend/earn/USDG/deposit",
     "kind": "defi",
     "protocol": "Jupiter Lend",
     "chain": "Solana",
@@ -2963,6 +3030,7 @@
   },
   {
     "id": "jupiter-lend-81daf5e0",
+    "depositUrl": "https://jup.ag/lend/earn/USDGO/deposit",
     "kind": "defi",
     "protocol": "Jupiter Lend",
     "chain": "Solana",

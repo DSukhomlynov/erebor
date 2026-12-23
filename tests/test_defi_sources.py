@@ -42,6 +42,42 @@ def refresh(markets, response):
         return defi.refresh()
 
 
+def opportunity(m, row):
+    """Complete a single-grant Merkl fixture with the fields on the discovery page."""
+    receipt = m.get("vaultAddress") or m["receiptAddress"]
+    grant = row["rewardsRecord"]["breakdowns"][0]
+    token = grant["token"] | {"id": "555"}
+    params = dict(
+        targetToken=receipt,
+        distributionMethodParameters=dict(
+            distributionMethod="MAX_APR", distributionSettings=dict(resolvedToken=receipt)
+        ),
+    )
+    if m["project"] == "euler-v2":
+        params.update(evkAddress=receipt, addressAsset=m["assetAddress"], subCampaignType=0)
+    campaign = dict(
+        id=grant["campaignId"],
+        opportunityId=row["id"],
+        campaignId="chain-1",
+        computeChainId=row["chainId"],
+        distributionChainId=token["chainId"],
+        rewardTokenId=token["id"],
+        rewardToken=token,
+        type=row["type"],
+        params=params,
+        startTimestamp=row["latestCampaignStart"],
+        endTimestamp=row["earliestCampaignEnd"],
+    )
+    return row | dict(
+        apr=0.95,
+        totalApr=row["nativeApr"] + 0.95,
+        aprRecord=row["aprRecord"] | dict(cumulated=0.95),
+        campaigns=[campaign],
+        rewardsRecord=row["rewardsRecord"]
+        | dict(breakdowns=[grant | dict(token=token, onChainCampaignId=campaign["campaignId"])]),
+    )
+
+
 class AaveTests(unittest.TestCase):
     def setUp(self):
         self.m = market("aave-v4", asset="USDT", chain="Avalanche")
@@ -223,8 +259,8 @@ class MerklTests(unittest.TestCase):
         )
 
         def response(url, **kwargs):
-            if url.endswith(self.m["merklId"]):
-                return self.data
+            if url.startswith("https://api.merkl.xyz/v4/opportunities?"):
+                return [opportunity(self.m, self.data)]
             return [aggregate(self.m)]
 
         quotes, w = refresh([self.m], response)
@@ -286,8 +322,10 @@ class MerklTests(unittest.TestCase):
 
     def test_ended_campaign_discards_aggregate_incentives(self):
         def response(url, **kwargs):
-            if url.endswith(self.m["merklId"]):
-                return self.data | {"status": "ENDED"}
+            if url.endswith(f"/{self.m['merklId']}/campaigns"):
+                return opportunity(self.m, self.data | {"status": "ENDED"})
+            if url.startswith("https://api.merkl.xyz/v4/opportunities?"):
+                raise OSError("list unavailable")
             return [aggregate(self.m)]
 
         quotes, w = refresh([self.m], response)
@@ -638,6 +676,17 @@ class KaminoTests(unittest.TestCase):
         q = self.read(actualAvailableLiquidityUsd=0)[self.m["id"]]
         self.assertTrue(q["statusUnverified"])
         self.assertIsNone(q["available"])
+        q = self.read(
+            actualAvailableLiquidityUsd=0,
+            managedFarmRewardsUnknown=False,
+            supplyRewardApys=[],
+            supplyApyBreakdown=dict(
+                lending=0.1029, underlying=0, incentives=0, seasonRewards=0, total=0.1029
+            ),
+        )[self.m["id"]]
+        self.assertTrue(q["statusUnverified"])
+        self.assertIsNone(q["available"])
+        self.assertEqual(10.29, q["directRate"]["rate"])
         q = self.read(actualAvailableLiquidityUsd=0, liquidityAvailableUsd=0)[self.m["id"]]
         self.assertEqual(0, q["available"])
 
@@ -686,9 +735,9 @@ class EulerTests(unittest.TestCase):
             ):
                 self.assertTrue(url.endswith(self.address.lower()))
                 return {self.address: self.record, "countryCode": "ignored"}
-            if url.startswith("https://api.merkl.xyz"):
+            if url.startswith("https://api.merkl.xyz/v4/opportunities?"):
                 now = int(time.time())
-                return dict(
+                row = dict(
                     id=self.m["merklId"],
                     chainId=143,
                     protocol={"id": "euler"},
@@ -721,6 +770,7 @@ class EulerTests(unittest.TestCase):
                         ],
                     ),
                 )
+                return [opportunity(self.m, row)]
             return [aggregate(self.m) | {"frozen": True}]
 
         quotes, w = refresh([self.m], response)

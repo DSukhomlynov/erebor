@@ -13,6 +13,13 @@ import {
 import { captureDrafts, restoreDrafts } from './drafts.js';
 import { enhance } from './extras.js';
 import {
+  statusTitle,
+  updateBody,
+  updateControls,
+  updateGroup,
+  redrawUpdates,
+} from './update-status.js';
+import {
   esc as e,
   link,
   merklUrl,
@@ -29,6 +36,8 @@ import {
   tier,
   priority,
   displayRate,
+  displayUnit,
+  published,
   fresh,
   eligible,
   specialStrategy,
@@ -75,7 +84,10 @@ $('#language').textContent = t('EN', 'RU');
 $('#language').setAttribute('aria-label', ui.languageToggle);
 $('#language').title = ui.languageToggle;
 $('#disclaimer').textContent = ui.disclaimer;
-$('.foot a').textContent = ui.sources;
+$('.foot [data-go="updates"]').textContent = statusTitle;
+$('#syncInfo').title = statusTitle;
+$('#syncInfo').dataset.go = 'updates';
+$('#syncInfo').setAttribute('aria-haspopup', 'dialog');
 $('.loading').textContent = ui.opening;
 $('#language').onclick = () => {
   if (busy) return toast(ui.saveInProgress);
@@ -165,7 +177,7 @@ function clock() {
   const color = running
     ? 'gold'
     : !offline && !lastError && last?.count
-      ? last.errors.length || !all().some((m) => canRefresh(m) && fresh(m))
+      ? last.errors.length || all().some((m) => canRefresh(m) && updateGroup(m) !== 'updated')
         ? 'gold'
         : 'good'
       : 'dim';
@@ -184,20 +196,32 @@ function clock() {
   $('#refresh').classList.toggle('spin', running);
   $('#refresh').title = offline ? ui.offlineFlag : ui.checkSources;
   $('#refresh').setAttribute('aria-label', ui.refreshRates);
+  if (sheet.open) updateControls(sheet, db.sync);
 }
-async function refresh() {
+async function refresh(retry = false) {
+  const button = retry && sheet.querySelector('[data-go="retry"]');
+  const report = (message) => {
+    const notice = retry && $('#sheet[open] #updateNotice');
+    if (notice) notice.textContent = message;
+    else toast(message);
+  };
+  if (button) button.disabled = true;
   try {
-    const sync = await api('refresh', {});
+    const sync = await api('refresh', retry ? { retry: true } : {});
+    // Some checks finish before the POST response reaches this tab.
+    if (sync.started && !sync.running) pendingRefresh = true;
     db.sync = sync;
     clock();
-    if (!sync.started && !sync.running) toast(ui.refreshCooldown);
+    if (!sync.started && !sync.running) report(ui.refreshCooldown);
   } catch (err) {
-    toast(err.message);
+    if (button) button.disabled = false;
+    report(err.message);
   }
 }
 function editing() {
   return (
-    !!$('dialog[open]') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)
+    (!!$('dialog[open]') && !$('#sheet[open] #updateStatus')) ||
+    ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)
   );
 }
 async function poll() {
@@ -238,12 +262,15 @@ async function poll() {
       pendingRefresh = false;
       pendingNotice = false;
       render();
+      redrawUpdates(sheet, db);
       restoreDrafts(drafts);
       if (completed)
         toast(db.runs[0]?.count ? `${ui.ratesUpdated} ` + db.runs[0].count : ui.noFreshRates);
     }
   } catch {
     $('#syncInfo').textContent = ui.disconnected;
+    const notice = $('#sheet[open] #updateNotice');
+    if (notice) notice.textContent = ui.disconnected;
   } finally {
     polling = false;
   }
@@ -307,7 +334,7 @@ function overview() {
   root.innerHTML = `<section class="hero">
     <div class="overline"><span></span>${ui.stablecoins}</div>
     <h1>${ui.ratesOverview}</h1>
-    <div class="numbers"><button data-goto="settings"><strong>${monitored.filter(fresh).length}<small> / ${monitored.length}</small></strong>${ui.updated}</button>
+    <div class="numbers"><button data-go="updates" aria-haspopup="dialog" title="${statusTitle}"><strong>${monitored.filter((m) => updateGroup(m) === 'updated').length}<small> / ${monitored.length}</small></strong>${ui.updated}</button>
     <button data-go="best"><strong>${selectRows(all(), prefs(), { ...defaults(), min: '8' }).length}</strong>Tier 1 · DeFi</button>
     <button data-goto="wallet"><strong>${summary.count ? money(summary.balance) : '—'}</strong>${ui.portfolio} ${i('right', 13)}</button></div></section>
     <section class="book">
@@ -401,13 +428,28 @@ function rateCell(m) {
   else if (q.conditional && m.kind === 'cex') hints.push(ui.conditional);
   else if (m.manual) hints.push(ui.manual);
   if (q.days) hints.push(`${ui.avgLabel} ${dayCount(q.days)}`);
-  if (m.kind === 'defi' && q.possible != null && !q.confirmed) {
+  const advertised = m.kind === 'defi' && published(q);
+  if (q.crossCheck === 'conflict') hints.push(t('Ставки расходятся', 'Conflicting rates'));
+  if (q.bonusUnverified || q.coverage === 'base_only')
+    hints.push(t('Бонусы не проверены', 'Rewards unverified'));
+  if (advertised && q.publicBonus > 0) {
+    const part = (v) => fmt(q.source === 'Compound III' ? Math.floor(v * 100 + 1e-8) / 100 : v);
+    hints.push(`${part(q.publicBase)} + ${part(q.publicBonus)}`);
+    if (q.publicSource === 'Merkl') hints.push('Merkl');
+  } else if (m.kind === 'defi' && q.possible != null && !q.confirmed) {
     hints.push(`${ui.upTo} ${pct(q.possible)}*`);
     if (q.bonus > 0 && Number.isFinite(q.base)) hints.push(`${fmt(q.base)} + ${fmt(q.bonus)}*`);
   } else if (q.bonus > 0 && Number.isFinite(q.base)) hints.push(`${fmt(q.base)} + ${fmt(q.bonus)}`);
+  if (Number.isFinite(q.vaultNet7d) && q.publicSource === 'Merkl')
+    hints.push(
+      'Morpho · ' + (q.vaultBase7d !== q.vaultNet7d ? '≈' : '') + pct(q.vaultNet7d) + ' APY · 7d',
+    );
+  if (Number.isFinite(q.siteApy)) hints.push(pct(q.siteApy) + ' APY');
+  if (q.intrinsicReward > 0 && !q.bonus)
+    hints.push(fmt(q.base - q.intrinsicReward) + ' + ' + fmt(q.intrinsicReward));
   const cap =
     m.kind === 'cex' && q.conditional && !q.expired && !q.confirmed && Number.isFinite(q.rate);
-  return `<strong class="yield ${q.stale || m.blocked ? 'dim' : 'good'}">${cap ? `<small>${ui.upTo}&nbsp;</small>` : ''}${pct(displayRate(m))}</strong> <span class="unit">${e(q.unit)}</span>${hints.map((label) => `<small>${e(label)}</small>`).join('')}`;
+  return `<strong class="yield ${q.stale || m.blocked ? 'dim' : 'good'}">${cap ? `<small>${ui.upTo}&nbsp;</small>` : ''}${pct(displayRate(m))}${advertised && !q.confirmed && q.conditional ? '*' : ''}</strong> <span class="unit">${e(displayUnit(m))}</span>${hints.map((label) => `<small>${e(label)}</small>`).join('')}`;
 }
 function deltaCell(q) {
   if (!q || q.stale || !Number.isFinite(q.delta24)) return '<span class="dim">—</span>';
@@ -637,7 +679,7 @@ function showMarket(id) {
     ${m.merklWhitelist ? `<p class="warning">${e(translate(m.risk))}</p>` : ''}
     ${specialStrategy(m) ? `<p class="warning"><b>${strategies[m.strategy]}</b> · ${ui.specialWarning}</p>` : ''}
     <div class="quoteCard"><div>${rateCell(m)}</div>${score(m)}</div>
-    <div class="actions compact-actions"><a class="btn primary" rel="noopener noreferrer" target="_blank" href="${link(m.url)}">${ui.openSource} ${i('exit', 15)}</a>
+    <div class="actions compact-actions"><a class="btn primary" rel="noopener noreferrer" target="_blank" href="${link(m.depositUrl || m.url)}">${ui.openSource} ${i('exit', 15)}</a>
     <button class="btn" data-go="position">${i('plus', 14)}${ui.addToPortfolio}</button></div>
     ${section(
       ui.terms,
@@ -648,7 +690,52 @@ function showMarket(id) {
             (q.days || fresh(m)
               ? kv(ui.period, q.days ? `${ui.averageFor} ` + dayCount(q.days) : ui.currentRate)
               : '') +
-            (Number.isFinite(q.base) ? kv(ui.baseRate, pct(q.base)) : '') +
+            (published(q)
+              ? kv(
+                  t('Ставка на площадке', 'Advertised rate') +
+                    (q.publicSource ? ' · ' + q.publicSource : ''),
+                  pct(displayRate(m)) + ' ' + q.publicUnit,
+                )
+              : '') +
+            (Number.isFinite(q.vaultRewardNow)
+              ? kv(
+                  t('Текущие награды Morpho', 'Current Morpho rewards'),
+                  '+' + fmt(q.vaultRewardNow) + ' ' + ui.points + ' · ' + fullDate(q.vaultRewardAt),
+                )
+              : '') +
+            (Number.isFinite(q.vaultBase7d)
+              ? kv(t('База Morpho за 7 дней', 'Morpho 7-day base'), pct(q.vaultBase7d) + ' APY')
+              : '') +
+            (Number.isFinite(q.vaultNet7d) && q.vaultBase7d !== q.vaultNet7d
+              ? kv(
+                  t(
+                    'Оценка Morpho с текущими наградами',
+                    'Morpho estimate with current incentives',
+                  ),
+                  '≈' + pct(q.vaultNet7d) + ' APY',
+                )
+              : '') +
+            (q.rewardAsOf
+              ? kv(t('Дата данных Merkl', 'Merkl data timestamp'), fullDate(q.rewardAsOf))
+              : '') +
+            (Number.isFinite(q.merklApr) ? kv('Merkl · APR', pct(q.merklApr)) : '') +
+            (Number.isFinite(q.apiBase) ? kv(t('База API', 'API base'), pct(q.apiBase)) : '') +
+            (q.crossCheck === 'conflict'
+              ? kv(
+                  t('Расхождение с другим источником', 'Other source disagrees'),
+                  pct(q.listingRate ?? q.storefrontRate),
+                )
+              : '') +
+            (Number.isFinite(q.siteBaseApy)
+              ? kv(t('Базовый APY площадки', 'Venue base APY'), pct(q.siteBaseApy))
+              : '') +
+            (published(q) && q.publicUnit !== q.unit
+              ? kv(
+                  t('С капитализацией', 'With compounding'),
+                  pct(q.possible ?? q.rate) + ' ' + q.unit,
+                )
+              : '') +
+            (Number.isFinite(q.base) ? kv(ui.baseRate + ' · ' + q.unit, pct(q.base)) : '') +
             (q.intrinsicReward > 0
               ? kv(
                   t('В том числе встроенные награды', 'Of which built-in rewards'),
@@ -666,7 +753,7 @@ function showMarket(id) {
                 kv(ui.validUntil, q.bonusEnd ? fullDate(q.bonusEnd) : ui.noExpiry) +
                 (remaining(q.bonusEnd) ? kv(t('Осталось', 'Time left'), remaining(q.bonusEnd)) : '')
               : '') +
-            (q.conditional && def ? kv(ui.excludingBonuses, pct(displayRate(m))) : '') +
+            (q.conditional && def ? kv(ui.excludingBonuses, pct(q.base) + ' ' + q.unit) : '') +
             (q.expired ? `<p>${ui.expiredBonus}</p>` : '') +
             (q.indicative || m.indicative ? `<p class="warning">${ui.loanReference}</p>` : '') +
             (q.conditional && !def ? `<p>${ui.conditionalOffer}</p>` : '')
@@ -686,7 +773,7 @@ function showMarket(id) {
       ${m.dynamic ? kv(ui.withdrawalEffect, translate(m.dynamic)) : ''}
       ${kv(ui.initialScore, m.editorial != null ? m.editorial.toFixed(1) + ' / 10' : ui.unrated)}
       ${factors.length === 4 ? [ui.trackRecord, ui.withdrawalsFactor, ui.transparency, ui.independence].map((s, k) => kv(s, factors[k] + ' / 10')).join('') : ''}
-      ${m.infoUrl && m.infoUrl !== merklUrl(m) ? `<a href="${link(m.infoUrl)}" target="_blank" rel="noreferrer">${ui.moreInfo} ${i('exit', 14)}</a>` : ''}
+      ${m.infoUrl && m.infoUrl !== merklUrl(m) && m.infoUrl !== m.depositUrl ? `<a href="${link(m.infoUrl)}" target="_blank" rel="noreferrer">${ui.moreInfo} ${i('exit', 14)}</a>` : ''}
       <p>${ui.ratingExplanation}</p>`,
     )}
     <form id="notes" class="detail">
@@ -840,7 +927,7 @@ function settings() {
           );
           const tracked = ms.filter(canRefresh);
           const linked = ms.length - tracked.length;
-          const checked = tracked.filter(fresh).length;
+          const checked = tracked.filter((m) => updateGroup(m) === 'updated').length;
           const hint = linked ? `<small> · ${linked} ${t('по ссылке', 'via link')}</small>` : '';
           return `<div class="kv"><span>${e(name)}${hint}</span><b class="${checked ? (checked === tracked.length ? 'good' : 'gold') : 'dim'}">${tracked.length ? checked + ' / ' + tracked.length : ui.checkSite}</b></div>`;
         })
@@ -979,6 +1066,13 @@ document.addEventListener('click', async (ev) => {
     case 'close':
       sheet.close();
       break;
+    case 'updates':
+      modal(statusTitle, updateBody(db), true);
+      updateControls(sheet, db.sync);
+      break;
+    case 'retry':
+      await refresh(true);
+      break;
     case 'filters':
       openFilters();
       break;
@@ -1021,8 +1115,8 @@ document.addEventListener('click', async (ev) => {
       break;
   }
 });
-$('#syncInfo').onclick = $('#settings').onclick = () => navigate('settings');
-$('#refresh').onclick = refresh;
+$('#settings').onclick = () => navigate('settings');
+$('#refresh').onclick = () => refresh();
 document.addEventListener('keydown', (ev) => {
   if (
     ev.key === '/' &&

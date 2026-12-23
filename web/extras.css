@@ -204,3 +204,93 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Public rate checks */
+.foot [data-go='updates'] {
+  margin-left: auto;
+  color: var(--gold);
+}
+.update-totals {
+  border: 1px solid var(--line);
+  border-radius: var(--round);
+  padding: 16px;
+  background: var(--field);
+  font-size: 14px;
+  color: var(--muted);
+  margin-bottom: 14px;
+}
+.update-totals strong {
+  font-size: 22px;
+  color: var(--text);
+  margin-right: 5px;
+}
+.update-totals small {
+  display: block;
+  margin: 3px 0 14px;
+}
+.update-totals .btn {
+  white-space: normal;
+  padding: 8px 12px;
+  width: 100%;
+}
+.update-totals .btn:disabled:not(.spin) {
+  cursor: default;
+}
+#updateNotice:empty {
+  display: none;
+}
+#updateStatus details {
+  border-bottom: 1px solid var(--line);
+}
+#updateStatus summary {
+  padding: 6px 0;
+  font-weight: 600;
+  font-size: 15px;
+}
+.update-row {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 10px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.update-row > svg {
+  grid-column: 2;
+  grid-row: 1 / 5;
+}
+.update-row:hover,
+.update-row:hover b {
+  color: var(--gold);
+}
+.update-row small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.update-note {
+  margin-top: 5px;
+}
+[data-update-group='partial'] .update-note {
+  color: var(--gold);
+}
+[data-update-group='missing'] .update-note {
+  color: var(--red);
+}
+[data-update-group='discoveries'] ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.update-discovery {
+  display: grid;
+  overflow-wrap: anywhere;
+  gap: 4px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.update-discovery small {
+  color: var(--muted);
+  font-size: 12px;
+}

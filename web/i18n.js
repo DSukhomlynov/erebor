@@ -99,6 +99,9 @@ const labelsEN = new Map([
 ]);
 
 const patternsEN = [
+  [/^Merkl · (\d+) программ требуют проверки\.$/, 'Merkl · Check $1 reward programs.'],
+  [/^Merkl · Список кампаний получен не полностью\.$/, 'Merkl · Incomplete campaign list.'],
+  [/^DeFi · (.+) · нет свежей ставки\.$/, 'DeFi · $1 · no fresh rate.'],
   [/^Simple Earn · (\d+) дн\.$/, 'Simple Earn · $1 days'],
   [/^DefiLlama · HTTP (\d+)\. Проверьте доступ к API\.$/, 'DefiLlama · HTTP $1. Check API access.'],
   [

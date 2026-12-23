@@ -1,10 +1,20 @@
 # EREBOR
 
-[Русский](README.md) · **English** · v0.2.0
+[Русский](README.md) · **English** · v0.3.0
 
 Compare stablecoin yields on your computer, track withdrawal restrictions and get Telegram alerts. EREBOR also keeps a manual portfolio and estimates whether a higher rate would cover the cost of switching markets. It never connects to a wallet, signs transactions or moves money.
 
 [Get started](#get-started) · [Compare markets](#compare-markets) · [Alerts](#alerts) · [Telegram](#telegram) · [Portfolio](#portfolio) · [Backups and privacy](#backups-and-privacy) · [Tests](#tests)
+
+[Download for Windows x64](https://github.com/DSukhomlynov/erebor/releases/download/v0.3.0/Erebor-0.3.0-Windows-x64.zip) · [Venue-by-venue rate checks](docs/verification-0.3.0.md)
+
+**What's new in 0.3.0**
+
+- Hourly and manual scans check the catalog and look for new Merkl incentives on supported markets. Matches require the right network, asset, market and dates. Borrower incentives do not increase a depositor's return.
+- The table shows a comparable advertised total and its components. An asterisk marks eligibility conditions. Portfolio estimates use the base until eligibility is confirmed. Where two venues quote different rates, the card identifies the source, period and unit.
+- Click **Updated** to see successful, partial and failed checks. **Retry affected offers** preserves other observations and the next hourly check. Manual exchange links are outside the counter.
+- **New offers outside the catalog** lists additional Fluid, Jupiter and exchange offers found in supported feeds. Unrated offers are excluded from projections and alerts.
+- Paste a Fluid deposit, Aave reserve or Merkl campaign link into search. Matches outside the current filters appear separately.
 
 ![EREBOR rate overview in English](docs/overview-en.png)
 
@@ -32,7 +42,7 @@ The catalog covers [76 DeFi markets on 12 networks](docs/defi-audit.md) and [28 
 
 - Press `/` to **search** by asset, network, platform, product, token address, pool ID or public product URL. Matches outside the active filters appear separately. Quick filters distinguish USDC, USDT and USDT0.
 - The **DeFi** tab starts at a rating of 6.0 and excludes markets with blocking warnings. Choose **All markets** to review excluded products. Use **Filters** for fresh rates, positive liquidity, rewards or favorites. Star a market to save it. Restore hidden markets from **Hidden**.
-- **APR** is a simple annualized rate. **APY** includes compounding. The table sorts them separately. Each recognized reward counts once. For unconfirmed DeFi bonuses, sorting and filters use the base rate.
+- **APR** is a simple annualized rate. **APY** includes compounding. The table sorts them separately. Each recognized reward counts once. Sorting and filters use the advertised total when its components reconcile.
 - Open **Bonuses** to compare incentives. Check the potential maximum, reward token, deposit route and remaining time on the market card before confirming eligibility.
 - **Exchanges** lists limits and conditions. Public ceilings can depend on balance, region, account status and promotional period. A rate cap alone does not count as a bonus. When sorting by rate, OKX borrowing references follow deposit offers.
 - **Flexible + exceptions** can include a fixed offer rated at least 7.0 if its APR beats the best comparable flexible APR for the same asset in that section by at least 3 percentage points. Verify early-exit rules separately.
@@ -111,7 +121,7 @@ The local server listens on `127.0.0.1`. Keep the port private and run one serve
 
 Set `EREBOR_DATA_DIR` to choose a different directory. Use the same directory for Telegram setup and normal operation. The database, exported JSON and credentials file are unencrypted. Keep them out of public repositories.
 
-Use **Settings → Export** before an upgrade or restore. To upgrade from 0.1.0, stop the previous server and extract the new build into a separate folder. Leave the data directory unchanged. The new version can open your existing database and restore 0.1.0 exports. The JSON includes positions, transactions, notes, custom markets, favorites, alert rules, rate history and rating changes. It excludes bot credentials and the alert log. **Restore** replaces your portfolio and preferences, merges historical observations and rating changes, resets alert baselines and turns off Telegram delivery. Check the restored rules before enabling it again.
+Use **Settings → Export** before an upgrade or restore. To upgrade from an earlier version, stop the previous server and extract the new build into a separate folder. Leave the data directory unchanged. The new version can open your existing database and restore 0.1.0 exports. The JSON includes positions, transactions, notes, custom markets, favorites, alert rules, rate history and rating changes. It excludes bot credentials and the alert log. **Restore** replaces your portfolio and preferences, merges historical observations and rating changes, resets alert baselines and turns off Telegram delivery. Check the restored rules before enabling it again.
 
 EREBOR records one observation per market per hour. During refreshes, it prunes observations older than 100 days and limits the alert log to 5,000 events from the past 90 days. Charts show up to 30 days.
 
@@ -128,7 +138,7 @@ python3 -B scripts/audit_defi.py
 python3 -B scripts/audit_exchanges.py --offline
 ```
 
-These checks use local data and fixtures. To query public providers separately, run `python3 -B scripts/audit_defi.py --live` and `python3 -B scripts/audit_exchanges.py`. Both audits run independently of the portfolio database.
+These checks use local data and fixtures. To query public providers separately, run `python3 -B scripts/audit_defi.py --live --cards` and `python3 -B scripts/audit_exchanges.py`. Both audits run independently of the portfolio database.
 
 ### Optional browser and Windows checks
 
@@ -151,7 +161,7 @@ See [release acceptance checks](docs/acceptance.md) for scenarios and limitation
 | Files | Purpose |
 |---|---|
 | `app.py`, `storage.py` | Local HTTP server, scheduler, SQLite, revision checks and backups |
-| `defi.py`, `defi_sources.py`, `catalog.json` | Market identity, rates, reward terms and liquidity estimates |
+| `defi.py`, `defi_sources.py`, `campaigns.py`, `catalog.json` | Market identity, rates, reward terms and liquidity estimates |
 | `exchanges.py`, `exchanges.json`, `pegs.py` | Public exchange offers and reference prices |
 | `watch.py`, `watch_store.py`, `telegram_delivery.py` | Alert rules, event log, rating history and optional delivery |
 | `web/app.js`, `web/core.js`, `web/i18n*.js`, `web/ledger.js` | Bilingual interface, filters, charts and portfolio |

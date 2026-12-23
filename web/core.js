@@ -15,7 +15,7 @@ export function link(s) {
   }
 }
 export function merklUrl(m) {
-  const campaign = m.merklId || m.incentiveId;
+  const campaign = m.quote?.opportunityId || m.merklId || m.incentiveId;
   return typeof campaign === 'string' && /^\d{1,25}$/.test(campaign)
     ? 'https://app.merkl.xyz/opportunities/' + campaign
     : '';
@@ -33,9 +33,16 @@ function sourceKey(value) {
     const vault = path.match(/^\/[a-z0-9-]+\/vault\/0x[\da-f]{40}(?=\/|$)/i);
     if (vault) path = vault[0].toLowerCase();
   }
+  if (url.hostname === 'app.aave.com' && path === '/reserve-overview') {
+    const market = url.searchParams.get('marketName') ?? '';
+    const asset = url.searchParams.get('underlyingAsset') ?? '';
+    path += '?' + market.toLowerCase() + '&' + asset.toLowerCase();
+  }
   if (url.hostname === 'app.euler.finance' && /^\/lend\/0x[\da-f]{40}$/i.test(path)) {
     path = path.toLowerCase() + '?network=' + (url.searchParams.get('network') ?? '').toLowerCase();
   }
+  if (['app.merkl.xyz', 'app.merkl.fr'].includes(url.host) && /^\/opportunities\//.test(path))
+    return 'https://app.merkl.xyz' + path;
   return url.origin + path;
 }
 export function marketsForUrl(markets, value) {
@@ -43,7 +50,11 @@ export function marketsForUrl(markets, value) {
   if (!wanted) return [];
   const pool = wanted.match(/^https:\/\/defillama\.com\/yields\/pool\/([\da-z-]+)$/i);
   return markets.filter((m) => {
-    if ([m.url, m.infoUrl, merklUrl(m)].some((candidate) => sourceKey(candidate) === wanted))
+    if (
+      [m.url, m.infoUrl, m.depositUrl, m.campaignUrl, merklUrl(m)].some(
+        (candidate) => sourceKey(candidate) === wanted,
+      )
+    )
       return true;
     return pool && m.poolId && pool[1].toLowerCase() === m.poolId.toLowerCase();
   });
@@ -97,10 +108,24 @@ export const date = (s, short = false) =>
 export const archiveDate = (s) =>
   !s || !Number.isFinite(Date.parse(s)) ? '—' : dateOnly.format(new Date(s));
 export const tier = (x) => (x == null ? 'dim' : x >= 8 ? 'good' : x >= 6 ? 'gold' : 'bad');
-// The unverified upper bound belongs in a secondary label. Sorting and
-// minimum-rate filters must use the same primary value as the table.
+// Only a reconciled advertised rate can override the personal estimate in the list.
+export const published = (q) =>
+  q &&
+  !q.expired &&
+  !q.bonusUnverified &&
+  Number.isFinite(q.publicRate) &&
+  q.publicBonus >= 0 &&
+  q.publicBase >= 0 &&
+  ['APR', 'APY'].includes(q.publicUnit) &&
+  Number.isFinite(q.publicBase) &&
+  Number.isFinite(q.publicBonus) &&
+  Math.abs(q.publicBase + q.publicBonus - q.publicRate) < 0.0001;
+export const displayUnit = (m) =>
+  m.kind === 'defi' && published(m.quote) ? m.quote.publicUnit : m.quote?.unit;
 export const displayRate = (m) => {
   const q = m.quote;
+  if (q?.source === 'Compound III' && !q.expired && Number.isFinite(q.siteApr)) return q.siteApr;
+  if (m.kind === 'defi' && published(q)) return q.publicRate;
   if (m.kind === 'defi' && q?.possible != null && !q.confirmed) return q.base;
   return q?.rate;
 };
@@ -198,7 +223,7 @@ export function selectRows(markets, state, f) {
     if (
       (f.min && !(m.score >= +f.min)) ||
       (f.rate && !(Number.isFinite(displayRate(m)) && displayRate(m) >= +f.rate)) ||
-      (f.unit && q?.unit !== f.unit)
+      (f.unit && displayUnit(m) !== f.unit)
     )
       return false;
     if (f.liq && (q?.available == null || q.available < +f.liq)) return false;
@@ -224,6 +249,7 @@ export function selectRows(markets, state, f) {
       m.poolId,
       m.merklId,
       m.incentiveId,
+      q?.opportunityId,
       m.id,
       m.strategy,
     ]
@@ -251,7 +277,7 @@ export function selectRows(markets, state, f) {
     if (['rate', 'avg', 'delta'].includes(f.sort)) {
       if (reference(a) !== reference(b)) return reference(a) - reference(b);
       const group = (m) =>
-        dataRank(m) * 10 + (m.quote?.unit === 'APR' ? 0 : 3) + (m.quote?.days ? 1 : 0);
+        dataRank(m) * 10 + (displayUnit(m) === 'APR' ? 0 : 3) + (m.quote?.days ? 1 : 0);
       if (group(a) !== group(b)) return group(a) - group(b);
     }
     const diff = typeof x === 'string' ? x.localeCompare(y, locale) : (x ?? 0) - (y ?? 0);

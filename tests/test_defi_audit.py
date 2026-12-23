@@ -222,6 +222,7 @@ class MoreProviderTests(unittest.TestCase):
             patch.object(defi, "catalog", return_value=[m]),
             patch.object(defi, "_morpho_allowed", return_value=True),
             patch.object(defi, "_recent_balances", {}),
+            patch.object(defi.campaigns, "scan", return_value=({}, 1, True)),
             patch.object(defi, "_morpho_balances", return_value=(245, 7)),
             patch.object(defi, "_fetch", return_value=[row]),
         ):

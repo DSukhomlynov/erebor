@@ -316,6 +316,22 @@ def decorate(row, quote, note, fresh):
         if q.get("campaignId"):
             q["campaign"] += "|" + str(q["campaignId"])
         if q.get("bonusEnd") and epoch(q["bonusEnd"]) <= time.time():
+            for field in (
+                "publicRate",
+                "publicBase",
+                "publicBonus",
+                "publicUnit",
+                "merklApr",
+                "siteApr",
+                "vaultNet7d",
+                "vaultRewardNow",
+                "vaultRewardAt",
+                "siteApy",
+                "rewardParts",
+                "delta24",
+                "avg30",
+            ):
+                q.pop(field, None)
             # Never represent an unknown base as 0% (e.g. an expired promo-only quote).
             if q.get("base") is None:
                 q.update(expired=True, bonus=0, rate=None, stale=True)
@@ -407,6 +423,12 @@ class Database:
     @staticmethod
     def _trends(db, ident, q):
         """Only comparable observations, using actual time rather than slot time."""
+        if q.get("publicRate") is not None and (
+            q.get("possible") is not None or q.get("publicUnit") != q.get("unit")
+        ):
+            # Neither a base-only trend nor an APY trend describes the advertised APR.
+            q["delta24"] = q["avg30"] = None
+            return
         if q.get("days") or q.get("rate") is None or q.get("indicative"):
             return
         stamp = int(epoch(q["at"]))
@@ -580,21 +602,52 @@ class Database:
             (ident, slot, stamp, str(q.get("source") or "")[:160], q.get("days") or 0),
         )
 
-    def record(self, quotes, errors, prices=None):
+    def retry_ids(self):
+        """Exactly the same two problem groups as the status dialog. No user URLs."""
+        with self.connect() as db:
+            _, state = self._prefs(db)
+            targets = set()
+            for m in self._markets(db, state):
+                if m.get("manual") or not (m["kind"] == "defi" or m.get("liveSource")):
+                    continue
+                q = m.get("quote") or {}
+                if (
+                    q.get("rate") is None
+                    or q.get("stale")
+                    or q.get("snapshot")
+                    or q.get("bonusUnverified")
+                    or q.get("statusUnverified")
+                    or q.get("campaignScan") == "partial"
+                    or q.get("vaultRewardUnverified")
+                    or q.get("coverage") == "base_only"
+                    or q.get("crossCheck") == "conflict"
+                ):
+                    targets.add(m["id"])
+            return targets
+
+    def record(self, quotes, errors, prices=None, *, only=None):
         now = int(time.time())
         n = 0
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             _, state = self._prefs(db)
             old_markets = self._markets(db, state)
-            db.execute("UPDATE latest SET ok=0")
+            if only is None:
+                db.execute("UPDATE latest SET ok=0")
+            else:
+                db.executemany("UPDATE latest SET ok=0 WHERE m=?", [(mid,) for mid in only])
             for ident, q in quotes.items():
-                if ident not in self.ids or not valid_quote(q):
+                if (
+                    (only is not None and ident not in only)
+                    or ident not in self.ids
+                    or not valid_quote(q)
+                ):
                     continue
                 db.execute("INSERT OR REPLACE INTO latest VALUES(?,?,1)", (ident, encode(q)))
                 self.log_hour(db, ident, q)
                 n += 1
-            journal.record_prices(db, prices)
+            if only is None:
+                journal.record_prices(db, prices)
             markets = self._markets(db, state)
             journal.track_ratings(db, old_markets, markets)
             journal.observe(db, markets, state, journal.prices_at(db, now), now)

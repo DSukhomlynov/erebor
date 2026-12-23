@@ -83,7 +83,7 @@ class IdentityTests(unittest.TestCase):
 
     def test_missing_direct_rate_does_not_assign_vault_or_hub_bonus(self):
         local = [m for m in defi.catalog() if m.get("localHistoryOnly")]
-        self.assertEqual(len(local), 12)
+        self.assertEqual(len(local), 14)
         for m in local:
             row = feed_row(m, apyBase=3, apyReward=2, rewardTokens=[m["assetAddress"]])
             q = defi._defillama_quote(m, row)

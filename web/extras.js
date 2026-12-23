@@ -14,7 +14,7 @@ export function enhance(ctx) {
     comparison(db, ledger);
     left.insertAdjacentHTML('beforeend', sharedCard(db, ledger.positions));
     right.insertAdjacentHTML('afterbegin', priceCard(db));
-    right.insertAdjacentHTML('beforeend', eventList(db, true));
+    right.insertAdjacentHTML('beforeend', eventList(db));
   }
   if (page === 'markets') {
     const hero = document.querySelector('#main .hero');

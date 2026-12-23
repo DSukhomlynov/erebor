@@ -8,6 +8,9 @@ import {
   defaults,
   selectRows,
   displayRate,
+  displayUnit,
+  published,
+  marketsForUrl,
   fresh,
   eligible,
   fixedException,
@@ -227,4 +230,82 @@ test('Campaign dates retain the year, duration rounds down and ended offers have
   assert.equal(canRefresh({ ...base, manual: true }), false);
   assert.equal(canRefresh({ kind: 'cex' }), false);
   assert.equal(canRefresh({ kind: 'cex', liveSource: 'Example' }), true);
+});
+
+test('advertised APR governs list ranking and filters without rewriting personal APY', () => {
+  const offer = changeQuote('one', {
+    unit: 'APY',
+    rate: 3.1,
+    base: 3.1,
+    bonus: 4.3,
+    possible: 7.4,
+    publicBase: 3.1,
+    publicBonus: 4.21,
+    publicRate: 7.31,
+    publicUnit: 'APR',
+  });
+  const other = changeQuote('two', { rate: 7 });
+  assert.equal(displayRate(offer), 7.31);
+  assert.equal(displayUnit(offer), 'APR');
+  assert.deepEqual(filtered([other, offer], { sort: 'rate' }), ['one', 'two']);
+  assert.deepEqual(filtered([offer, other], { unit: 'APR', rate: '7.3' }), ['one']);
+  assert.deepEqual(filtered([offer, other], { unit: 'APY' }), []);
+  assert.equal(offer.quote.rate, 3.1);
+  assert.equal(offer.quote.unit, 'APY');
+  for (const fields of [
+    { expired: true },
+    { bonusUnverified: true },
+    { publicUnit: 'unknown' },
+    { publicBase: null },
+    { publicRate: 7.45 },
+    { publicBonus: -1, publicRate: 2.1 },
+  ]) {
+    const item = { ...offer, quote: { ...offer.quote, ...fields } };
+    assert.equal(published(item.quote), false);
+    assert.equal(displayRate(item), 3.1);
+    assert.equal(displayUnit(item), 'APY');
+  }
+  assert.equal(displayRate({ ...offer, kind: 'cex' }), 3.1);
+  assert.equal(displayUnit({ ...offer, kind: 'cex' }), 'APY');
+});
+
+test('deposit and current campaign URLs locate the same asset without a static ID', () => {
+  const item = {
+    ...base,
+    depositUrl: 'https://fluid.io/sui/lending/usdc?mode=deposit',
+    quote: { ...quote, opportunityId: '9209895411456244339' },
+  };
+  for (const url of [
+    item.depositUrl,
+    'https://app.merkl.fr/opportunities/9209895411456244339',
+    'https://app.merkl.xyz/opportunities/9209895411456244339?utm=campaign',
+  ]) {
+    assert.deepEqual(marketsForUrl([otherRow(), item], url), [item]);
+  }
+  function otherRow() {
+    return { ...base, id: 'other', depositUrl: 'https://fluid.io/1/lending/usdc' };
+  }
+  assert.deepEqual(marketsForUrl([item], 'https://app.merkl.xyz/opportunities/123456'), []);
+});
+
+test('Aave reserve links preserve market and underlying while ignoring tracking parameters', () => {
+  const stem = 'https://app.aave.com/reserve-overview/?';
+  const asset = '0x' + 'AF'.repeat(20);
+  const rows = ['proto_mainnet_v3', 'proto_base_v3'].map((m) => ({
+    ...base,
+    id: m,
+    depositUrl: stem + 'marketName=' + m + '&underlyingAsset=' + asset,
+  }));
+  const query = stem + 'underlyingAsset=' + asset.toLowerCase() + '&marketName=proto_base_v3&ref=1';
+  assert.deepEqual(marketsForUrl(rows, query), [rows[1]]);
+  assert.deepEqual(marketsForUrl(rows, query.replace('0xaf', '0xab')), []);
+});
+
+test('Compound displays its two-decimal Net APR but preserves precision for estimates', () => {
+  const item = changeQuote('one', { rate: 2.55784507, siteApr: 2.55, source: 'Compound III' });
+  assert.equal(displayRate(item), 2.55);
+  assert.equal(item.quote.rate, 2.55784507);
+  item.quote.expired = true;
+  item.quote.rate = 2.49;
+  assert.equal(displayRate(item), 2.49);
 });
