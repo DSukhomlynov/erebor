@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="erebor" content="__TOKEN__" />
+    <meta name="theme-color" content="#0b1012" />
+    <title>EREBOR · Мониторинг стейблкоинов</title>
+    <link rel="icon" href="/crest.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/ledger.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap bar">
+        <a class="brand" href="#markets"><img src="/crest.svg" alt="" />EREBOR</a>
+        <nav id="nav" aria-label="Главное меню"></nav>
+        <div class="tools">
+          <button id="syncInfo" type="button" class="sync-info"></button
+          ><button type="button" id="refresh" class="btn primary">Обновить</button
+          ><button type="button" id="settings" class="btn square" aria-label="Настройки"></button>
+        </div>
+      </div>
+    </header>
+    <main id="main" class="wrap"><p class="loading">Открываю локальное хранилище…</p></main>
+    <footer class="wrap foot">
+      <span>EREBOR · 0.1</span
+      ><span>Оценки субъективны. Ставки меняются. Проверяй условия на площадке.</span
+      ><a href="#settings">Источники данных</a>
+    </footer>
+    <dialog id="sheet" aria-labelledby="sheetTitle"></dialog>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
