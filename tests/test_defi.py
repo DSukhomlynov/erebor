@@ -1,4 +1,4 @@
-"""Small, offline contract tests for the two read-only DeFi providers."""
+"""Offline contract tests for the aggregate feeds and Morpho."""
 
 import io
 import json
@@ -17,6 +17,7 @@ def example(market, **fields):
         "pool": market["poolId"],
         "chain": market["chain"],
         "project": market["project"],
+        "poolMeta": market.get("feedMeta"),
         "symbol": market["feedSymbol"],
         "underlyingTokens": [market["assetAddress"]],
         "apy": 4.0,
@@ -57,8 +58,21 @@ class CatalogTests(unittest.TestCase):
                 else:
                     self.assertTrue(m["url"].endswith(m["poolId"]))
                 self.assertTrue(m["quote"]["snapshot"])
-                self.assertEqual(m["quote"]["at"][:10], "2026-12-22")  # 23rd in Kyiv
-                self.assertTrue(m["quote"]["days"] in (7, 30))
+                q = m["quote"]
+                self.assertEqual(q["at"][:10], "2026-12-23")
+                self.assertLessEqual(defi.direct.timestamp(q["at"]), time.time())
+                self.assertIn(q["days"], (0, 1, 7))
+                self.assertIn(q["unit"], ("APR", "APY"))
+                self.assertAlmostEqual(q["rate"], q["base"] + (q["bonus"] or 0), delta=0.0001)
+                self.assertEqual(q.get("conditional", False), bool(q["bonus"]))
+                if q.get("available") is not None:
+                    self.assertLessEqual(0, q["available"])
+                    self.assertLessEqual(q["available"], q["volume"])
+                if q.get("bonusEnd"):
+                    self.assertTrue(q["campaignId"] and q["bonus"])
+                    self.assertLess(q["at"], q["bonusEnd"])
+                    if q.get("bonusStart"):
+                        self.assertLessEqual(q["bonusStart"], q["at"])
                 self.assertEqual(
                     m["score"], sum(int(a) * b for a, b in zip(m["factors"], (3, 3, 2, 2))) / 10
                 )
@@ -219,8 +233,12 @@ class RefreshTests(unittest.TestCase):
 
     def test_pro_key_stays_on_pro_endpoint_and_out_of_diagnostics(self):
         def fixture(url, **kwargs):
-            self.assertTrue(url.startswith("https://pro-api.llama.fi/yields/v1/"))
-            self.assertEqual("sentinel-value", kwargs.get("key"))
+            if url.startswith("https://pro-api.llama.fi/yields/v1/"):
+                self.assertEqual("sentinel-value", kwargs.get("key"))
+            else:
+                self.assertIsNone(kwargs.get("key"))
+                self.assertNotIn("sentinel-value", str(kwargs))
+            self.assertNotIn("sentinel-value", url)
             raise OSError("sentinel-value")
 
         with (

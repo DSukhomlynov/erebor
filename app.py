@@ -18,7 +18,9 @@ from urllib.parse import urlsplit
 
 import defi
 import exchanges
-from storage import Conflict, Database, encode, epoch, iso, number, require
+import pegs
+import telegram_delivery as tg
+from storage import Conflict, Database, encode, iso, require
 
 WEB = Path(__file__).resolve().parent / "web"
 FILES = {"/": ("index.html", "text/html")}
@@ -40,6 +42,10 @@ class Monitor:
     def __init__(self, db, offline=False):
         self.db = db
         self.offline = offline
+        self.delivery_lock = threading.Lock()
+        self.last_test = -60.0
+        self.notify_tick = 0
+        self.notify_error = False
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.running = False
@@ -58,43 +64,121 @@ class Monitor:
             next=iso(self.next_check),
             lastError=self.last_error,
             lastStart=self.last_start,
+            notifyTick=self.notify_tick,
+            notifyError=self.notify_error,
+            configured=bool(tg.credentials(self.db.path.parent)),
         )
+
+    def tick(self):
+        if self.offline or self.running:
+            return
+        now = time.time()
+        with self.lock:
+            if self.last_start > now + 60 or self.next_check > now + HOUR + 60:
+                # Wake up after a backwards clock correction, even on first launch.
+                self.last_start = 0
+                self.next_check = now
+        if now >= self.next_check and self.db.preferences()[1]["auto"]:
+            if self.start(automatic=True):
+                return
+        self.deliver()
 
     def schedule(self):
         while not self.stop.is_set():
-            if not self.offline and not self.running and time.time() >= self.next_check:
-                if self.db.preferences()[1]["auto"]:
-                    self.start()
+            try:
+                self.tick()
+            except Exception as exc:
+                # Keep the scheduler alive through a temporary SQLite lock.
+                self.last_error = f"Не удалось записать обновление ({type(exc).__name__})"
             self.stop.wait(10)
 
-    def start(self):
+    def start(self, automatic=False):
         with self.lock:
-            if self.offline or self.running or time.time() - self.last_start < 30:
+            now = time.time()
+            if self.offline or self.running or 0 <= now - self.last_start < 30:
                 return False
             self.running = True
-            self.last_start = time.time()
-            self.next_check = self.last_start + HOUR
-            threading.Thread(target=self.refresh, daemon=True).start()
+            self.last_start = now
+            # Manual checks between ticks do not postpone the hourly schedule.
+            if automatic or self.next_check <= now:
+                self.next_check = now + HOUR
+            try:
+                threading.Thread(target=self.refresh, daemon=True).start()
+            except RuntimeError:
+                self.running = False
+                self.next_check = now
+                raise
             return True
 
+    def deliver(self):
+        if self.offline:
+            return
+        with self.delivery_lock:
+            credentials = tg.credentials(self.db.path.parent)
+            previous = self.db.dispatch_changes
+            ids, message = self.db.dispatch(int(time.time()), target=tg.destination(credentials))
+            if ids:
+                self.notify_error = not tg.send(credentials, message)
+                self.db.confirm(ids, not self.notify_error)
+            if self.db.dispatch_changes != previous:
+                self.notify_tick += 1
+
+    def set_delivery(self, on):
+        require(type(on) is bool)
+        with self.delivery_lock:
+            credentials = tg.credentials(self.db.path.parent)
+            if on and (self.offline or not credentials):
+                return False
+            self.db.delivery_enabled(on, tg.destination(credentials))
+            self.notify_tick += 1
+            self.notify_error = False
+            return True
+
+    def test_delivery(self, language):
+        if self.offline:
+            return "offline"
+        with self.delivery_lock:
+            auth = tg.credentials(self.db.path.parent)
+            if not auth:
+                return "missing"
+            if time.monotonic() - self.last_test < 30:
+                return "wait"
+            self.last_test = time.monotonic()
+            message = (
+                "EREBOR · Test notification"
+                if language == "en"
+                else "EREBOR · Проверка уведомлений"
+            )
+            return "sent" if tg.send(auth, message) else "failed"
+
     def refresh(self):
+        if self.offline:
+            return
         self.last_error = ""
         try:
             quotes = {}
             errors = []
-            with ThreadPoolExecutor(max_workers=2) as pool:
+            prices = {}
+            with ThreadPoolExecutor(max_workers=3) as pool:
                 tasks = {
                     pool.submit(m.refresh): name
-                    for m, name in ((defi, "DeFi"), (exchanges, "Биржи"))
+                    for m, name in ((defi, "DeFi"), (exchanges, "Биржи"), (pegs, "Котировки"))
                 }
                 for task in as_completed(tasks):
                     try:
+                        if tasks[task] == "Котировки":
+                            prices = task.result()
+                            if len(prices) < len(pegs.IDS):
+                                errors.append(
+                                    f"CoinGecko · получено цен: {len(prices)}/{len(pegs.IDS)}."
+                                )
+                            continue
                         batch, warnings = task.result()
                         quotes.update(batch)
                         errors.extend(warnings)
                     except Exception as exc:
                         errors.append(f"{tasks[task]} · сбой источника ({type(exc).__name__})")
-            n = self.db.record(quotes, errors)
+            n = self.db.record(quotes, errors, prices)
             print(f"[{iso()}] {n} updated, {len(errors)} warnings.", flush=True)
         except Exception as exc:
             self.last_error = f"Не удалось записать обновление ({type(exc).__name__})"
@@ -105,7 +189,8 @@ class Monitor:
     def chart(self, ident):
         """Fetch only a known public pool id, never a user-supplied URL."""
         local = self.db.history(ident)
-        pool = self.by_id.get(ident, {}).get("poolId")
+        market = self.by_id.get(ident, {})
+        pool = None if market.get("localHistoryOnly") else market.get("poolId")
         remote = []
         warning = ""
         if not self.offline and pool and re.fullmatch(r"[a-f0-9-]{36}", pool):
@@ -126,17 +211,7 @@ class Monitor:
                         timeout=10,
                     )
                     now = time.time()
-                    remote = [
-                        dict(
-                            at=v["timestamp"],
-                            rate=v["apy"],
-                            base=v.get("apyBase"),
-                            bonus=v.get("apyReward"),
-                        )
-                        for v in series
-                        if now - 31 * 86400 < epoch(v.get("timestamp")) <= now + 300
-                        and number(v.get("apy"), -100, 1e6)
-                    ]
+                    remote = defi.chart_points(series, market)
                     self.cache[pool] = (now, remote)
                 except Exception:
                     warning = "Дневная история источника недоступна"
@@ -198,6 +273,10 @@ class Handler(BaseHTTPRequestHandler):
             require(isinstance(payload, dict))
             if path == "/api/refresh":
                 return self.reply(200, dict(started=app.start(), **app.status()))
+            if path == "/api/telegram":
+                return self.reply(200, {"ok": app.set_delivery(payload.get("on"))})
+            if path == "/api/telegram/test":
+                return self.reply(200, {"status": app.test_delivery(payload.get("language"))})
             if path in ("/api/save", "/api/restore"):
                 backup = path.endswith("restore")
                 if backup:
@@ -205,9 +284,16 @@ class Handler(BaseHTTPRequestHandler):
                         payload.get("format") == "erebor-1"
                         and isinstance(payload.get("history"), list)
                     )
-                rev = app.db.save(
-                    payload["rev"], payload["state"], payload["history"] if backup else None
-                )
+                if backup:
+                    with app.delivery_lock:
+                        rev = app.db.save(
+                            payload["rev"],
+                            payload["state"],
+                            payload["history"],
+                            payload.get("ratings"),
+                        )
+                else:
+                    rev = app.db.save(payload["rev"], payload["state"])
                 return self.reply(200, {"rev": rev})
         elif path == "/api/state":
             return self.reply(200, dict(**app.db.read(), sync=app.status()))
@@ -215,6 +301,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, app.status())
         elif path == "/api/backup":
             return self.reply(200, app.db.backup())
+        elif path.startswith("/api/ratings/"):
+            ident = path.split("/")[-1]
+            require(ident in app.by_id or ident.startswith("user-"))
+            return self.reply(200, {"history": app.db.rating_history(ident)})
         elif path.startswith("/api/chart/"):
             ident = path.split("/")[-1]
             require(ident in app.by_id or ident.startswith("user-"))
@@ -256,7 +346,63 @@ def main():
     parser.add_argument("--port", type=int, default=8791)
     parser.add_argument("--offline", action="store_true", help="Disable all external requests")
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument(
+        "--setup-telegram",
+        action="store_true",
+        help="Configure local bot credentials, without sending a message",
+    )
     opt = parser.parse_args()
+    if opt.setup_telegram:
+        from getpass import getpass
+
+        if not sys.stdin.isatty():
+            sys.exit("Run setup in a private interactive terminal.")
+        print(
+            "Use a private chat with your own bot. The token will be stored locally in plaintext."
+        )
+        print("Файл с токеном будет храниться на этом компьютере без шифрования.")
+        token = getpass("Bot token / Токен бота: ").strip()
+        if not tg.valid(token, "1"):
+            sys.exit("Invalid token format. / Проверь формат токена.")
+        chat = getpass(
+            "Private chat ID or Enter to find it / ID личного чата или Enter для поиска: "
+        ).strip()
+        if not chat:
+            if opt.offline:
+                sys.exit("Offline. Enter a known ID. / В офлайн-режиме укажи ID вручную.")
+            issued = int(time.time())
+            challenge = secrets.token_hex(16)
+            print("Only use your own dedicated bot. No webhooks or other polling clients.")
+            print("Только для отдельного личного бота без вебхуков и других приложений.")
+            print("Privately send this command to your bot within 10 min. Keep it secret.")
+            print(
+                "В течение 10 минут отправь команду в личный чат со своим ботом. Не делись кодом."
+            )
+            print("/start " + challenge)
+            input(
+                "Enter for one Telegram getUpdates request / Enter для одной проверки в Telegram "
+            )
+            chat = tg.discover_private_chat(token, challenge, issued)
+            if not chat:
+                sys.exit(
+                    "No unique match. Nothing saved. / Чат не найден однозначно. Данные не изменены."
+                )
+        if not tg.valid(token, chat):
+            sys.exit("Invalid format. No changes. / Проверь формат данных. Изменений нет.")
+        directory = data_dir()
+        target = directory / tg.PRIVATE_FILE
+        if (
+            target.exists()
+            and input("Replace local credentials? / Заменить данные? [y/N] ").lower() != "y"
+        ):
+            return
+        # Replacing a destination must not activate it without the local opt-in.
+        Database(
+            directory / "erebor.sqlite3", defi.catalog() + exchanges.catalog()
+        ).delivery_enabled(False)
+        tg.store_credentials(directory, token, chat)
+        print("Saved. Enable Telegram in Settings. / Сохранено. Включи Telegram в настройках.")
+        return
     db = Database(data_dir() / "erebor.sqlite3", defi.catalog() + exchanges.catalog())
     monitor = Monitor(db, opt.offline)
     try:

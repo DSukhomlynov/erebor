@@ -248,6 +248,33 @@ nav a[aria-current='page']::after {
   width: 38px;
   color: #c6cece;
 }
+#language {
+  color: var(--gold);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+}
+.filterChecks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 16px;
+  margin-top: 14px;
+}
+.filterChecks .check:has([name='positiveLiquidity']) {
+  grid-column: 1 / -1;
+}
+.filterChecks .check {
+  margin: 0;
+  min-height: 30px;
+  font-size: 13px;
+}
+#editMarket [hidden] {
+  display: none;
+}
+.field input,
+.field select {
+  text-overflow: ellipsis;
+}
 .btn.primary {
   color: #231d13;
   background: linear-gradient(#ebcb8d, #d9af67);
@@ -538,10 +565,9 @@ main {
 }
 .tr {
   display: grid;
-  grid-template-columns: minmax(195px, 1.52fr) minmax(94px, 0.8fr) minmax(
-      126px,
-      1fr
-    ) 0.75fr 0.73fr minmax(100px, 0.84fr) 96px 32px;
+  grid-template-columns:
+    minmax(195px, 1.52fr) minmax(94px, 0.8fr) minmax(126px, 1fr)
+    0.75fr 0.73fr minmax(100px, 0.84fr) 96px 32px;
   column-gap: 12px;
   padding: 0 23px;
   border-top: 1px solid var(--line);
@@ -687,6 +713,24 @@ main {
   font-size: 12px;
   border-top: 1px solid var(--line);
 }
+.filteredLinks {
+  padding: 14px clamp(12px, 2vw, 24px);
+  background: #302a1e50;
+  border-top: 1px solid #614e31;
+  overflow-wrap: anywhere;
+}
+.filteredLinks p {
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--gold);
+}
+.filteredLinks .score {
+  flex-shrink: 0;
+}
+.rewardSource {
+  display: inline-block;
+  margin: 6px 0;
+}
 .nores {
   padding: 60px 24px;
   display: grid;
@@ -793,7 +837,7 @@ dialog::backdrop {
 .quoteCard .unit {
   font-size: 14px;
 }
-.quoteCard .yield + span + small {
+.quoteCard .yield ~ small {
   display: block;
 }
 .quoteCard .score {
@@ -971,10 +1015,9 @@ code {
     padding: 0 9px;
   }
   .tr {
-    grid-template-columns: minmax(159px, 1.5fr) minmax(106px, 1fr) minmax(
-        113px,
-        1fr
-      ) 0.73fr 0.74fr 1fr 75px 31px;
+    grid-template-columns:
+      minmax(159px, 1.5fr) minmax(106px, 1fr) minmax(113px, 1fr)
+      0.73fr 0.74fr 1fr 75px 31px;
     padding-inline: 16px;
     column-gap: 8px;
   }
@@ -1293,7 +1336,9 @@ code {
     width: 12px;
     height: 12px;
   }
-  .tr .limits {
+  .tr .limits,
+  .tr .cex-limit {
+    display: block;
     grid-column: 1/-1;
     grid-row: 3;
     font-size: 12px;

@@ -87,3 +87,76 @@ class ServerChecks(unittest.TestCase):
             self.assertEqual(len(self.call(path)[1]["remote"]), 1)
             self.assertEqual(self.call(path)[1]["remote"][0]["rate"], 7)
             self.assertEqual(fetch.call_count, 1)
+
+    def test_rejects_bad_request_shapes_before_modifying_preferences(self):
+        for headers in (
+            {"Content-Type": "text/plain"},
+            {"Content-Length": "48000001"},
+            {"Content-Length": "-1"},
+            {"Content-Length": "NaN"},
+        ):
+            with self.subTest(headers=headers):
+                self.assertEqual(self.call("/api/save", {"rev": 0}, **headers)[0], 400)
+        self.assertEqual(self.call("/api/save", ["bad"])[0], 400)
+        self.assertEqual(self.call("/api/restore", {"rev": 0, "history": "x"})[0], 400)
+        self.assertEqual(self.call("/api/save", {"rev": 0}, **{"X-Erebor": "no"})[0], 403)
+        self.assertEqual(self.call("/api/sync")[1]["offline"], True)
+        self.assertEqual(self.call("/api/state")[1]["rev"], 0)
+
+    def test_rating_log_and_local_db_error_response(self):
+        ident = self.market["id"]
+        self.assertEqual(self.call("/api/ratings/unlisted")[0], 400)
+        self.assertEqual(self.call("/api/ratings/" + ident), (200, {"history": []}))
+        state = self.call("/api/state")[1]["state"]
+        state["notes"] = {ident: {"score": 6.3, "note": "local only"}}
+        self.assertEqual(self.call("/api/save", dict(state=state, rev=0))[0], 200)
+        log = self.call("/api/ratings/" + ident)[1]["history"]
+        self.assertEqual(log[0]["new"], 6.3)
+        self.assertNotIn("local only", str(log))
+        with patch.object(self.monitor.db, "read", side_effect=OSError("private-path")):
+            status, body = self.call("/api/state")
+        self.assertEqual(status, 500)
+        self.assertNotIn("private-path", str(body))
+
+    def test_delivery_requires_explicit_session_and_private_config(self):
+        with (
+            patch.object(app.tg, "credentials", return_value=None),
+            patch.object(app.tg, "send") as send,
+        ):
+            self.assertEqual(self.call("/api/telegram", {"on": True}), (200, {"ok": False}))
+            self.assertEqual(
+                self.call("/api/telegram/test", {"language": "en"})[1]["status"], "offline"
+            )
+            self.monitor.offline = False
+            self.assertEqual(self.call("/api/telegram", {"on": True})[1], {"ok": False})
+            self.assertEqual(self.call("/api/telegram", {"on": "false"})[0], 400)
+            self.assertEqual(
+                self.call("/api/telegram/test", {"language": "en"})[1]["status"], "missing"
+            )
+            self.assertEqual(self.call("/api/telegram", {"on": False})[1], {"ok": True})
+            send.assert_not_called()
+
+    def test_private_credentials_never_reach_the_browser_or_backup(self):
+        secret = "234567:" + "f" * 36
+        auth = (secret, "12345")
+        self.monitor.offline = False
+        with (
+            patch.object(app.tg, "credentials", return_value=auth),
+            patch.object(app.tg, "send", return_value=True) as send,
+        ):
+            self.assertEqual(
+                self.call("/api/telegram", {"on": True}, Origin="https://example.org")[0], 403
+            )
+            self.assertEqual(self.call("/api/telegram", {"on": True})[1]["ok"], True)
+            self.assertEqual(
+                self.call("/api/telegram/test", {"language": "en"})[1]["status"], "sent"
+            )
+            self.assertEqual(
+                self.call("/api/telegram/test", {"language": "en"})[1]["status"], "wait"
+            )
+            send.assert_called_once()
+            for path in ["/api/state", "/api/sync", "/api/backup", "/telegram.json", "/"]:
+                self.assertNotIn(secret, str(self.call(path)))
+            backup = self.call("/api/backup")[1]
+            self.assertEqual(self.call("/api/restore", dict(backup, rev=0))[0], 200)
+            self.assertFalse(self.call("/api/state")[1]["notifications"]["enabled"])

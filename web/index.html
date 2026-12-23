@@ -9,6 +9,7 @@
     <link rel="icon" href="/crest.svg" />
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/ledger.css" />
+    <link rel="stylesheet" href="/extras.css" />
   </head>
   <body>
     <header class="top">
@@ -18,14 +19,16 @@
         <div class="tools">
           <button id="syncInfo" type="button" class="sync-info"></button
           ><button type="button" id="refresh" class="btn primary">Обновить</button
+          ><button type="button" id="language" class="btn square" aria-label="Switch to English">
+            EN</button
           ><button type="button" id="settings" class="btn square" aria-label="Настройки"></button>
         </div>
       </div>
     </header>
     <main id="main" class="wrap"><p class="loading">Открываю локальное хранилище…</p></main>
     <footer class="wrap foot">
-      <span>EREBOR · 0.1</span
-      ><span>Оценки субъективны. Ставки меняются. Проверяй условия на площадке.</span
+      <span>EREBOR · 0.2.0</span
+      ><span id="disclaimer">Оценки субъективны. Ставки меняются. Проверяй условия на площадке.</span
       ><a href="#settings">Источники данных</a>
     </footer>
     <dialog id="sheet" aria-labelledby="sheetTitle"></dialog>

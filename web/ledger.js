@@ -1,28 +1,28 @@
+import { ui } from './i18n-ui.js';
+import { locale, lang, t, marketName, protocolName, chainName } from './i18n.js';
+import { specialStrategy, fmt, esc } from './core.js';
 // Local, event-sourced portfolio. All prices are entered in USD per unit.
 // No token approvals, wallet connections or balance changes on a remote service.
 const DAY = 86_400_000;
 const ORDER = {
-  deposit: 'Пополнение',
-  withdraw: 'Вывод',
-  transfer: 'Перевод',
-  reward: 'Награда',
-  fee: 'Комиссия',
-  mark: 'Переоценка',
-  rate: 'Ставка',
+  deposit: ui.deposit,
+  withdraw: ui.withdraw,
+  transfer: ui.transfer,
+  reward: ui.reward,
+  fee: ui.fee,
+  mark: ui.revalue,
+  rate: ui.rate,
 };
 const HELP = {
-  deposit:
-    'Внесённые извне средства или начальный остаток. Для перемещения внутри портфеля выбери «Перевод».',
-  withdraw: 'Средства покидают портфель. Комиссию при необходимости запиши отдельно.',
-  transfer:
-    'Укажи фактически списанное и полученное. Разница их стоимости попадёт в результат. Уже учтённую комиссию повторно не списывай.',
-  reward:
-    'Только новые начисления. Если они уже учтены в остатке при переоценке, добавлять их ещё раз не нужно.',
-  fee: 'Спиши комиссию с позиции, из которой её оплатил. Она уменьшит итоговый результат.',
-  mark: 'Укажи новый полный остаток и курс на выбранную дату. Изменение оценки войдёт в результат, сохранив сумму пополнений.',
-  rate: 'Личная ставка заменяет ставку рынка в прогнозе. Для возврата к данным рынка оставь поле пустым.',
+  deposit: ui.depositHelp,
+  withdraw: ui.withdrawHelp,
+  transfer: ui.transferHelp,
+  reward: ui.rewardHelp,
+  fee: ui.feeHelp,
+  mark: ui.markHelp,
+  rate: ui.rateHelp,
 };
-const RANGES = { all: 'Всё время', 30: '30 дней', 90: '90 дней', 365: 'Год' };
+const RANGES = { all: ui.allTime, 30: ui.month, 90: ui.quarter, 365: ui.year };
 const numeric = (x, max = 1e12) => Number.isFinite(x) && x >= 0 && x <= max;
 const textOk = (x, limit = 200) => typeof x === 'string' && x.trim().length > 0 && x.length <= limit;
 const localDate = (d = new Date()) =>
@@ -38,7 +38,14 @@ const validDate = (s) =>
   Number.isFinite(Date.parse(s)) &&
   new Date(s).toISOString().slice(0, 10) === s;
 const dayAt = (s) => Date.parse(s + 'T00:00:00Z');
-const prettyDate = (s) => s.split('-').reverse().join('.');
+// Ledger dates are calendar days, not instants. Keep them independent of the user's time zone.
+const ledgerDate = new Intl.DateTimeFormat(locale, {
+  day: '2-digit',
+  month: lang === 'en' ? 'short' : '2-digit',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+const prettyDate = (s) => ledgerDate.format(dayAt(s));
 const isManual = (p) => p.kind === 'custom' || p.kind === 'cex';
 const okAPR = (a) => a === null || (Number.isFinite(a) && a >= -100 && a <= 10000);
 const owns = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -79,50 +86,56 @@ function assertEntry(e, today) {
         e.received < 1e-10 ||
         !numeric(e.toPrice, 1e6)))
   ) {
-    throw Error('Проверь дату, позицию, сумму и курс операции.');
+    throw Error(ui.invalidTransaction);
   }
 }
 
 function rateInfo(p, market, now) {
-  if (p.kind === 'wallet') return { rate: 0, base: 0, unit: 'APR', info: 'Свободно', days: 0 };
-  if (Number.isFinite(p.apr)) return { rate: p.apr, base: p.apr, unit: 'APR', info: 'Вручную', days: 0 };
-  if (isManual(p)) return { info: p.kind === 'cex' ? 'Нужен личный APR' : 'Введи APR' };
+  if (p.kind === 'wallet') return { rate: 0, base: 0, unit: 'APR', info: ui.available, days: 0 };
+  if (Number.isFinite(p.apr)) return { rate: p.apr, base: p.apr, unit: 'APR', info: ui.manual, days: 0 };
+  if (specialStrategy(p) || (market && specialStrategy(market))) return { info: ui.personalOnly };
+  if (isManual(p)) return { info: p.kind === 'cex' ? ui.personalAprNeeded : ui.enterApr };
   const q = market?.quote;
   if (!q || market.kind !== 'defi' || market.asset !== p.asset || market.chain !== p.chain)
-    return { info: 'Нет ставки' };
-  if (q.snapshot || q.days > 0) return { info: 'Только история' };
+    return { info: ui.noRate };
+  if (q.snapshot || q.days > 0) return { info: ui.historicalOnly };
   if (
     q.stale ||
     market.indicative ||
     q.indicative ||
+    q.withdrawPaused ||
+    q.deprecated ||
+    q.supplyUnavailable ||
+    q.statusUnverified ||
+    q.frozen ||
     q.available === 0 ||
     market.status === 'paused' ||
     market.status === 'check'
   )
-    return { info: 'Нужна проверка' };
-  if (market.term > 0) return { info: 'Введи личный APR' };
+    return { info: ui.verifyPosition };
+  if (market.term > 0) return { info: ui.enterPersonalApr };
   if (!Number.isFinite(q.rate) || !okAPR(q.rate) || !['APR', 'APY'].includes(q.unit))
-    return { info: 'Нет ставки' };
+    return { info: ui.noRate };
   let base = q.rate,
     days = 0,
-    info = 'С рынка',
+    info = ui.marketRate,
     partial = false;
   if (q.conditional && !q.confirmed && !q.expired) {
-    if (!Number.isFinite(q.base) || !okAPR(q.base)) return { info: 'Бонус не подтверждён' };
-    return { base: q.base, rate: q.base, unit: q.unit, days: 0, info: 'Только база', partial: true };
+    if (!Number.isFinite(q.base) || !okAPR(q.base)) return { info: ui.bonusUnverified };
+    return { base: q.base, rate: q.base, unit: q.unit, days: 0, info: ui.baseOnly, partial: true };
   }
   if (q.bonus > 0) {
     base = Number.isFinite(q.base) ? q.base : q.rate - q.bonus;
-    if (!okAPR(base)) return { info: 'Нет разбивки' };
+    if (!okAPR(base)) return { info: ui.noBreakdown };
     const end = q.bonusEnd ? Date.parse(q.bonusEnd) : NaN;
     // An unknown reward end date is not permission to extrapolate it for a year.
     if (!Number.isFinite(end)) {
-      if (!Number.isFinite(q.base)) return { info: 'Срок бонуса неизвестен' };
+      if (!Number.isFinite(q.base)) return { info: ui.bonusEndUnknown };
       partial = true;
-      info = 'Только база';
+      info = ui.baseOnly;
     } else {
       days = Math.max(0, (end - now) / DAY);
-      info = days > 0 ? 'Бонус до ' + prettyDate(localDate(new Date(end))) : 'Бонус завершён';
+      info = days > 0 ? `${ui.bonusUntil} ` + prettyDate(localDate(new Date(end))) : ui.bonusEnded;
     }
   }
   return { base, rate: days > 0 ? q.rate : base, unit: q.unit, days, info, partial };
@@ -141,14 +154,14 @@ function forecast(value, rate, days) {
 // Entries are ordered by local date, then by recording order so two same-day
 // operations can depend on one another. A backdated edit replays the full ledger.
 export function computeLedger(markets, entries, { from = '', now = Date.now() } = {}) {
-  if (!Array.isArray(entries) || entries.length > 10000) throw Error('Не удалось прочитать операции.');
+  if (!Array.isArray(entries) || entries.length > 10000) throw Error(ui.readFailure);
   const today = localDate(new Date(now)),
     seen = new Set(),
     book = new Map();
   const byId = new Map(markets.map((m) => [m.id, m]));
   for (const e of entries) {
     assertEntry(e, today);
-    if (seen.has(e.id)) throw Error('Обнаружена повторная запись операции.');
+    if (seen.has(e.id)) throw Error(ui.duplicateTransaction);
     seen.add(e.id);
   }
   const ordered = entries.slice().sort((a, b) => a.date.localeCompare(b.date));
@@ -165,7 +178,7 @@ export function computeLedger(markets, entries, { from = '', now = Date.now() } 
       book.set(p.id, row);
     }
     if (row.asset !== p.asset || row.chain !== p.chain || row.kind !== p.kind)
-      throw Error('У одной позиции разные активы или сети.');
+      throw Error(ui.positionMismatch);
     return row;
   }
   // Accumulate token quantities as integer 10^-10 units, comparing before
@@ -176,13 +189,13 @@ export function computeLedger(markets, entries, { from = '', now = Date.now() } 
     const units = before + BigInt(delta.toFixed(10).replace('.', ''));
     if (units < 0n)
       throw Error(
-        'Недостаточно ' +
+        `${ui.insufficient} ` +
           row.asset +
-          ' в позиции «' +
-          row.protocol +
-          '» на ' +
+          ` ${ui.inPosition}` +
+          protocolName(row) +
+          `${ui.onDate} ` +
           prettyDate(date) +
-          '. Проверь порядок операций.',
+          ui.checkOrder,
       );
     amounts.set(row.id, units);
     const digits = units.toString().padStart(11, '0');
@@ -201,8 +214,7 @@ export function computeLedger(markets, entries, { from = '', now = Date.now() } 
     }
     const p = at(e.pos),
       amount = e.qty * e.price;
-    if (e.kind === 'rate' && p.qty <= 0)
-      throw Error('На выбранную дату позиция ещё не открыта или уже закрыта.');
+    if (e.kind === 'rate' && p.qty <= 0) throw Error(ui.closedPosition);
     switch (e.kind) {
       case 'deposit':
         if (inRange) deposits += amount;
@@ -227,7 +239,7 @@ export function computeLedger(markets, entries, { from = '', now = Date.now() } 
         break;
       }
       case 'mark':
-        if (!p.qty) throw Error('Сначала нужно записать начальный остаток через «Пополнение».');
+        if (!p.qty) throw Error(ui.depositFirst);
         update(p, e.qty, e.price, e.date, true);
         break;
     }
@@ -250,12 +262,17 @@ export function computeLedger(markets, entries, { from = '', now = Date.now() } 
     const m = byId.get(p.id);
     p.rate = rateInfo(p, m, now);
     p.old = dayAt(today) - dayAt(p.priced) > 7 * DAY;
-    p.warning =
-      m?.status === 'paused'
-        ? 'Пауза вкладов'
-        : m?.status === 'check' || m?.quote?.available === 0
-          ? 'Проверь вывод'
-          : '';
+    p.warning = m?.quote?.withdrawPaused
+      ? ui.withdrawalsPaused
+      : m?.quote?.deprecated
+        ? ui.deprecated
+        : m?.quote?.supplyUnavailable
+          ? ui.depositsUnavailable
+          : m?.status === 'paused' || m?.quote?.frozen
+            ? ui.paused
+            : m?.status === 'check' || m?.quote?.available === 0 || m?.quote?.statusUnverified
+              ? ui.checkWithdrawal
+              : '';
     p.month = forecast(p.value, p.rate, 30);
     if (p.old || p.rate.partial || p.warning) incomplete = true;
     if (p.month === null) {
@@ -319,13 +336,10 @@ export function ledgerSummary(markets, entries) {
 }
 
 // View helpers are pure and encode all strings imported from editable backups.
-const esc = (v) =>
-  String(v ?? '').replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
-  );
-const usdFmt = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const unitFmt = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 10 });
+const usdFmt = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const unitFmt = new Intl.NumberFormat(locale, { maximumFractionDigits: 10 });
+const editFmt = new Intl.NumberFormat(locale, { maximumFractionDigits: 10, useGrouping: false });
+const editValue = (x) => (Number.isFinite(x) ? editFmt.format(x) : x);
 const qtyStr = (n) => unitFmt.format(n);
 function money(n) {
   if (!Number.isFinite(n)) return '—';
@@ -335,7 +349,8 @@ function money(n) {
 }
 const signed = (n) => (n > 0.000001 ? '+' : '') + money(n);
 const amountColor = (n) => (n > 0.000001 ? 'ld-up' : n < -0.000001 ? 'ld-down' : '');
-const titleFor = (p) => [p.asset, p.protocol, p.chain, p.market].filter(Boolean).join(' · ');
+const titleFor = (p) =>
+  [p.asset, protocolName(p), chainName(p), marketName(p)].filter(Boolean).join(' · ');
 const dateLabel = (s) => '<time datetime="' + s + '">' + prettyDate(s) + '</time>';
 const rateLabel = (n) => usdFmt.format(n) + '%';
 const selected = (b) => (b ? ' selected' : '');
@@ -358,39 +373,44 @@ const emblem = `<svg class="ld-seal" width="88" height="82" viewBox="0 0 88 82" 
 
 function allocation(rows, total, group) {
   const categories = [
-    ['protocol', 'Площадки'],
-    ['asset', 'Активы'],
-    ['chain', 'Сети'],
+    ['protocol', ui.platforms],
+    ['asset', ui.assets],
+    ['chain', ui.networks],
   ];
   const groups = new Map();
   for (const p of rows) {
-    const k = group === 'protocol' && p.kind === 'wallet' ? 'Свободные средства' : p[group];
+    const k =
+      group === 'protocol' && p.kind === 'wallet'
+        ? ui.cash
+        : group === 'chain'
+          ? chainName(p)
+          : p[group];
     groups.set(k, (groups.get(k) || 0) + p.value);
   }
   const data = Array.from(groups).sort((a, b) => b[1] - a[1]);
   const pct = (n) => (total ? (100 * n) / total : 0);
   const palette = ['#e6bf78', '#65cfaf', '#83aacc', '#baa7dc', '#b59470', '#87999c'];
   return `<div class="ld-card">
-    <div class="ld-line"><h3>Распределение</h3><select class="ld-select" aria-label="Группировка портфеля" data-ld="group">
+    <div class="ld-line"><h3>${ui.allocation}</h3><select class="ld-select" aria-label="${ui.groupPortfolio}" data-ld="group">
       ${categories.map(([k, s]) => '<option value="' + k + '"' + selected(group === k) + '>' + s + '</option>').join('')}
     </select></div>
     <div class="ld-stack" aria-hidden="true">${data.map(([, v], i) => '<i style="width:' + pct(v) + '%;background:' + palette[i % palette.length] + '"></i>').join('')}</div>
-    <div class="ld-breakdown">${data.map(([k, v], i) => `<div><i style="background:${palette[i % palette.length]}"></i><span>${esc(k)}</span><strong>${money(v)}</strong><small>${pct(v).toFixed(1).replace('.', ',')}%</small></div>`).join('')}</div>
+    <div class="ld-breakdown">${data.map(([k, v], i) => `<div><i style="background:${palette[i % palette.length]}"></i><span>${esc(k)}</span><strong>${money(v)}</strong><small>${fmt(pct(v), 1)}%</small></div>`).join('')}</div>
   </div>`;
 }
 
 function resultDetail(d) {
   const lines = [
-    ['На начало', money(d.opening)],
-    ['Пополнения', signed(d.deposits)],
-    ['Выводы', signed(-d.withdrawals)],
-    ['Награды', signed(d.rewards)],
-    ['Переоценка и обмен', signed(d.change)],
-    ['Комиссии', signed(-d.fees)],
-    ['На конец', money(d.balance)],
+    [ui.openingBalance, money(d.opening)],
+    [ui.deposits, signed(d.deposits)],
+    [ui.withdrawals, signed(-d.withdrawals)],
+    [ui.rewards, signed(d.rewards)],
+    [ui.valuationChange, signed(d.change)],
+    [ui.fees, signed(-d.fees)],
+    [ui.endingBalance, money(d.balance)],
   ];
   return `<div class="ld-card">
-    <div class="ld-line"><h3>Результат за период</h3><b class="${amountColor(d.profit)}">${signed(d.profit)}</b></div>
+    <div class="ld-line"><h3>${ui.periodResult}</h3><b class="${amountColor(d.profit)}">${signed(d.profit)}</b></div>
     <div class="ld-result">${lines.map(([label, val]) => '<div><span>' + label + '</span><b>' + val + '</b></div>').join('')}</div>
   </div>`;
 }
@@ -398,52 +418,44 @@ function resultDetail(d) {
 function balancePanel(d) {
   const partial = d.unknown > 0;
   return `<div class="ld-card ld-balance">
-    <div><span>Стоимость портфеля</span><strong>${money(d.balance)}</strong><small>Свободно ${money(d.free)}</small></div>
-    <div><span>Размещено</span><strong>${money(d.balance - d.free)}</strong><small>${d.average ? 'Средний ' + d.average.unit + ' · ' + rateLabel(d.average.rate) : 'Открытых позиций · ' + d.count}</small></div>
-    <div><span>Прогноз за 30 дней</span><strong class="${amountColor(d.month)}">${money(d.month)}</strong><small>За день ${money(d.day)} · за год ${money(d.year)}</small></div>
+    <div><span>${ui.portfolioValue}</span><strong>${money(d.balance)}</strong><small>${ui.available} ${money(d.free)}</small></div>
+    <div><span>${ui.invested}</span><strong>${money(d.balance - d.free)}</strong><small>${d.average ? `${ui.weightedAverage} ` + d.average.unit + ' · ' + rateLabel(d.average.rate) : `${ui.openPositionsCount} ` + d.count}</small></div>
+    <div><span>${ui.monthlyForecast}</span><strong class="${amountColor(d.month)}">${money(d.month)}</strong><small>${ui.perDay} ${money(d.day)} ${ui.perYear} ${money(d.year)}</small></div>
   </div>
   ${
     d.incomplete
       ? `<aside class="ld-warn">${[
-          partial
-            ? 'Для ' + money(d.unknown) + ' нет ставки. Введи личный APR или обнови данные рынка.'
-            : '',
-          d.positions.some((p) => p.old)
-            ? 'Есть ручные оценки старше 7 дней. Проверь остатки и курс.'
-            : '',
-          d.positions.some((p) => p.rate.partial)
-            ? 'Не все бонусы подтверждены. В прогнозе по этим позициям учтена только база.'
-            : '',
-          d.positions.some((p) => p.warning)
-            ? 'Есть ограничения рынка. Перед операцией сверь статус вывода.'
-            : '',
+          partial ? `${ui.missingRateFor} ` + money(d.unknown) + ` ${ui.missingRateHint}` : '',
+          d.positions.some((p) => p.old) ? ui.oldPrices : '',
+          d.positions.some((p) => p.rate.partial) ? ui.incompleteBonuses : '',
+          d.positions.some((p) => p.warning) ? ui.limitedMarkets : '',
         ]
           .filter(Boolean)
           .join(' ')}</aside>`
       : ''
   }
-  <details class="ld-how"><summary>Как считается результат и прогноз</summary>
-    ${hint('Стоимость рассчитана по последней введённой цене каждой позиции в USD. Период влияет на результат и историю. Результат равен изменению баланса за вычетом внешних пополнений и с учётом выводов. Разница сумм переводов, изменения курсов и ручные корректировки остатка входят в переоценку.')}
-    ${hint('Прогноз предполагает неизменность цены, ставок и состава портфеля. APR считается пропорционально числу дней из 365, для APY применяется сложный процент. Бонус учитывается до его окончания. Личный APR заменяет ставку с рынка целиком до ручного изменения.')}
-    ${hint('Деньги в кошельке считаются свободными с доходностью 0%. Средняя ставка учитывает размер каждого размещения. Она доступна, если у всех размещений известен APR или у всех известен APY. Без личной ставки из расчёта исключены биржи, срочные продукты, а также исторические, устаревшие и недоступные ставки. Суммы округлены до центов.')}
+  <details class="ld-how"><summary>${ui.howItWorks}</summary>
+    ${hint(ui.valueExplanation)}
+    ${hint(ui.forecastExplanation)}
+    ${hint(ui.averageExplanation)}
   </details>`;
 }
 
 function balances(d, markets) {
   const linked = new Set(markets.map((m) => m.id));
   return `<div class="ld-card ld-list">
-    <div class="ld-line"><h3>Открытые позиции</h3>${button('Перевести', 'transfer', 'ld-subtle')}</div>
-    <div class="ld-scroller"><table class="ld-table"><thead><tr><th>Позиция</th><th>Остаток</th><th>Стоимость</th><th>Ставка</th><th>За 30 дней</th><th>Запись</th></tr></thead>
+    <div class="ld-line"><h3>${ui.openPositions}</h3>${button(ui.moveFunds, 'transfer', 'ld-subtle')}</div>
+    <div class="ld-scroller"><table class="ld-table"><thead><tr><th>${ui.position}</th><th>${ui.balance}</th><th>${ui.value}</th><th>${ui.rate}</th><th>${ui.monthProjection}</th><th>${ui.entry}</th></tr></thead>
       <tbody>${d.positions
         .map(
           (p) => `<tr>
-        <td>${linked.has(p.id) ? button(esc(p.asset + ' · ' + p.protocol), 'market', 'ld-link', p.id) : '<b>' + esc(p.asset + ' · ' + p.protocol) + '</b>'}
-        <small>${esc(p.chain)} · ${esc(p.market)}</small>${p.warning ? '<small class="ld-down">' + p.warning + '</small>' : ''}</td>
+        <td>${linked.has(p.id) ? button(esc(p.asset + ' · ' + protocolName(p)), 'market', 'ld-link', p.id) : '<b>' + esc(p.asset + ' · ' + protocolName(p)) + '</b>'}
+        <small>${esc(chainName(p))} · ${esc(marketName(p))}</small>${p.warning ? '<small class="ld-down">' + p.warning + '</small>' : ''}</td>
         <td>${qtyStr(p.qty)}<small>${esc(p.asset)}</small></td>
         <td>${money(p.value)}<small class="${p.old ? 'ld-gold' : ''}">${prettyDate(p.priced)}</small></td>
         <td>${p.rate.unit ? rateLabel(p.rate.rate) + ' ' + p.rate.unit : '—'}<small>${p.rate.info}</small></td>
         <td class="${amountColor(p.month)}">${money(p.month)}</td>
-        <td>${button('Операция', 'position', 'ld-subtle', p.id)}</td>
+        <td>${button(ui.transaction, 'position', 'ld-subtle', p.id)}</td>
       </tr>`,
         )
         .join('')}</tbody></table></div></div>`;
@@ -451,10 +463,10 @@ function balances(d, markets) {
 
 function journal(history, show) {
   return `<div class="ld-card ld-list">
-    <div class="ld-line"><h3>История операций · ${history.length}</h3></div>
+    <div class="ld-line"><h3>${ui.historyCount} ${history.length}</h3></div>
     ${
       history.length
-        ? `<div class="ld-scroller"><table class="ld-table"><thead><tr><th>Дата</th><th>Операция</th><th>Позиция</th><th>Сумма</th><th>Действия</th></tr></thead>
+        ? `<div class="ld-scroller"><table class="ld-table"><thead><tr><th>${ui.dayDate}</th><th>${ui.transaction}</th><th>${ui.position}</th><th>${ui.amount}</th><th>${ui.actions}</th></tr></thead>
       <tbody>${history
         .slice(0, show)
         .map((e) => {
@@ -465,29 +477,50 @@ function journal(history, show) {
           <td>${dateLabel(e.date)}</td>
           <td>${ORDER[e.kind]}${e.note ? '<small>' + esc(e.note) + '</small>' : ''}</td>
           <td>${esc(titleFor(e.pos))}${transfer ? '<small>→ ' + esc(titleFor(e.to)) + '</small>' : ''}</td>
-          <td>${mark ? (e.apr === null ? 'С рынка' : rateLabel(e.apr) + ' APR') : (negative ? '−' : '') + money(e.qty * e.price) + '<small>' + qtyStr(e.qty) + ' ' + esc(e.pos.asset) + (transfer ? ' → ' + qtyStr(e.received) + ' ' + esc(e.to.asset) : '') + '</small>'}</td>
-          <td>${button('Изменить', 'edit', 'ld-link', e.id)} ${button('Удалить', 'remove', 'ld-link ld-remove', e.id)}</td>
+          <td>${mark ? (e.apr === null ? ui.marketRate : rateLabel(e.apr) + ' APR') : (negative ? '−' : '') + money(e.qty * e.price) + '<small>' + qtyStr(e.qty) + ' ' + esc(e.pos.asset) + (transfer ? ' → ' + qtyStr(e.received) + ' ' + esc(e.to.asset) : '') + '</small>'}</td>
+          <td>${button(ui.edit, 'edit', 'ld-link', e.id)} ${button(ui.remove, 'remove', 'ld-link ld-remove', e.id)}</td>
         </tr>`;
         })
         .join('')}</tbody></table></div>
-      ${show < history.length ? button('Показать ещё', 'more', 'ld-subtle ld-more') : ''}`
-        : '<p class="ld-note">В этом периоде нет операций.</p>'
+      ${show < history.length ? button(ui.more, 'more', 'ld-subtle ld-more') : ''}`
+        : `<p class="ld-note">${ui.noTransactions}</p>`
     }
   </div>`;
 }
 
 function emptyPortfolio() {
   return `<div class="ld-card ld-empty">${emblem}
-    <h3>Добавь первую позицию</h3>
-    <p>Укажи, где хранятся средства, количество монет и их цену в долларах. EREBOR рассчитает баланс и прогноз по доступным ставкам.</p>
-    <div class="ld-choices">${button('Выбрать рынок', 'add', 'ld-main')}${button('Свободные средства', 'wallet', 'ld-subtle')}</div>
-    <small>Ручной учёт без подключения кошелька. Данные сохраняются на этом устройстве.</small>
+    <h3>${ui.firstPosition}</h3>
+    <p>${ui.entryHint}</p>
+    <div class="ld-choices">${button(ui.pickMarket, 'add', 'ld-main')}${button(ui.cash, 'wallet', 'ld-subtle')}</div>
+    <small>${ui.privacyHint}</small>
   </div>`;
 }
 
 function pickMarket(m) {
   const { id, asset, market, chain, protocol, kind } = m;
-  return { id, asset, market, chain, protocol, kind };
+  return {
+    id,
+    asset,
+    market,
+    chain,
+    protocol,
+    kind,
+    ...(m.defaultWallet ? { defaultWallet: true } : {}),
+    ...(specialStrategy(m) ? { strategy: m.strategy } : {}),
+  };
+}
+export function parseAmount(raw) {
+  let input = raw.trim();
+  // Allow a standard grouped amount to be copied from the current UI.
+  // Reject malformed groups instead of silently deleting arbitrary separators.
+  if (/^-?\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?$/.test(input))
+    input = input.replace(/[ \u00a0\u202f]/g, '');
+  if (lang === 'en' && /^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(input)) input = input.replace(/,/g, '');
+  if (lang === 'ru') input = input.replace(',', '.');
+  if (!/^-?(?:\d+|\d*\.\d{1,10})$/.test(input) || !Number.isFinite(Number(input)))
+    throw Error(ui.decimalError);
+  return Number(input);
 }
 function entryForm(ctx, initial) {
   const { entries, markets } = ctx;
@@ -508,10 +541,10 @@ function entryForm(ctx, initial) {
   dlg.className = 'ld-dialog';
   dlg.setAttribute('aria-labelledby', 'ld-title');
   dlg.innerHTML = `<form class="ld-sheet" autocomplete="off">
-    <div class="ld-line"><h2 id="ld-title">${current ? 'Изменить операцию' : 'Добавить операцию'}</h2>
-    <button class="ld-x" type="button" aria-label="Закрыть" data-close>×</button></div>
+    <div class="ld-line"><h2 id="ld-title">${current ? ui.editTransaction : ui.addTransaction}</h2>
+    <button class="ld-x" type="button" aria-label="${ui.close}" data-close>×</button></div>
     <div class="ld-cols">
-      <label>Операция<select name="kind">${Object.entries(ORDER)
+      <label>${ui.transaction}<select name="kind">${Object.entries(ORDER)
         .map(
           ([k, s]) =>
             '<option value="' +
@@ -523,15 +556,15 @@ function entryForm(ctx, initial) {
             '</option>',
         )
         .join('')}</select></label>
-      <label>Дата<input required name="date" type="date" min="1970-01-02" max="${today}" value="${current?.date || today}"></label>
+      <label>${ui.dayDate}<input required name="date" type="date" min="1970-01-02" max="${today}" value="${current?.date || today}"></label>
     </div>
     <p data-help class="ld-hint"></p>
     <div data-pos></div>
     <div data-inputs></div>
     <div data-dest></div>
-    <label>Заметка<input name="note" maxlength="200" value="${esc(current?.note)}" placeholder="Необязательно"></label>
+    <label>${ui.note}<input name="note" maxlength="200" value="${esc(current?.note)}" placeholder="${ui.optional}"></label>
     <div role="alert" class="ld-error"></div>
-    <div class="ld-foot">${button('Отмена', 'cancel', 'ld-subtle')}<button type="submit" class="ld-btn ld-main">Сохранить</button></div>
+    <div class="ld-foot">${button(ui.cancel, 'cancel', 'ld-subtle')}<button type="submit" class="ld-btn ld-main">${ui.save}</button></div>
   </form>`;
   const $ = (s) => dlg.querySelector(s);
   const form = $('form');
@@ -542,7 +575,7 @@ function entryForm(ctx, initial) {
   const newIds = { pos: 'local-' + crypto.randomUUID(), to: 'local-' + crypto.randomUUID() };
   const manual = (k) => ['@wallet', '@custom'].includes(k);
   const inp = (k, label, x = '', hint = '', attrs = '') =>
-    `<label>${label}<input inputmode="decimal" maxlength="24" name="${k}" value="${esc(x)}" placeholder="${esc(hint)}" ${attrs}></label>`;
+    `<label>${label}<input inputmode="decimal" maxlength="24" name="${k}" value="${esc(editValue(x))}" placeholder="${esc(hint)}" ${attrs}></label>`;
   const availablePositions = (kind, name, except) => {
     const allowNew = name === 'to' || ['deposit', 'reward'].includes(kind);
     const options = (pairs, title) => {
@@ -559,29 +592,29 @@ function entryForm(ctx, initial) {
             '</optgroup>'
         : '';
     };
-    const existing = options([...open], 'Открытые позиции');
+    const existing = options([...open], ui.openPositions);
     const closed = options(
       [...allPositions].filter(([k]) => !open.has(k) && recorded.has(k)),
-      'Другие записи',
+      ui.otherPositions,
     );
     const catalogue = [...allPositions]
       .filter(([k]) => !recorded.has(k))
-      .sort(([, a], [, b]) => titleFor(a).localeCompare(titleFor(b)));
+      .sort(([, a], [, b]) => titleFor(a).localeCompare(titleFor(b), locale));
     const choices = allowNew
-      ? '<option value="@wallet">+ Свободные средства</option><option value="@custom">+ Своя позиция</option>'
+      ? `<option value="@wallet">${ui.addCash}</option><option value="@custom">${ui.addCustom}</option>`
       : '';
     const marketOptions = allowNew
       ? options(
           catalogue.filter(([, p]) => p.kind === 'defi'),
-          'Рынки DeFi',
+          ui.defiMarkets,
         ) +
         options(
           catalogue.filter(([, p]) => p.kind === 'cex'),
-          'Биржи',
+          ui.exchanges,
         )
       : '';
-    return `<label>${name === 'to' ? 'Куда зачислить' : kind === 'transfer' ? 'Откуда списать' : 'Позиция'}<select name="${name}" required>
-      <option value="">Выбери актив и рынок</option>${existing}${choices}${marketOptions}${closed}</select></label>
+    return `<label>${name === 'to' ? ui.transferTo : kind === 'transfer' ? ui.transferFrom : ui.position}<select name="${name}" required>
+      <option value="">${ui.choosePosition}</option>${existing}${choices}${marketOptions}${closed}</select></label>
       <div data-new="${name}"></div>`;
   };
   function extra(k) {
@@ -592,13 +625,15 @@ function entryForm(ctx, initial) {
     holder.innerHTML = manual(key)
       ? `
       <div class="ld-cols">
-        <label>Актив<input name="${k}Asset" maxlength="24" placeholder="USDC" value="${k === 'to' ? esc(allPositions.get(val('pos'))?.asset) : ''}" required></label>
-        <label>Сеть<input name="${k}Chain" maxlength="80" placeholder="Ethereum" required></label>
+        <label>${ui.asset}<input name="${k}Asset" maxlength="24" placeholder="USDC" value="${k === 'to' ? esc(allPositions.get(val('pos'))?.asset) : ''}" required></label>
+        <label>${ui.network}<input name="${k}Chain" maxlength="80" placeholder="Ethereum" required></label>
       </div>
-      <label>${custom ? 'Площадка' : 'Название кошелька'}<input name="${k}Protocol" maxlength="80" placeholder="${custom ? 'Название протокола' : 'Например, Основной'}" ${custom ? 'required' : ''}></label>
-      ${custom ? '<label>Рынок или продукт<input name="' + k + 'Market" maxlength="120" placeholder="Вариант размещения" required></label>' : ''}`
+      <label>${custom ? ui.platform : ui.walletName}<input name="${k}Protocol" maxlength="80" placeholder="${custom ? ui.protocolName : ui.exampleName}" ${custom ? 'required' : ''}></label>
+      ${custom ? `<label>${ui.marketOrProduct}<input name="` + k + `Market" maxlength="120" placeholder="${ui.productName}" required></label>` : ''}`
       : prior
-        ? hint('Сейчас ' + qtyStr(prior.qty) + ' ' + esc(prior.asset) + ' · ' + money(prior.value))
+        ? hint(
+            `${ui.current} ` + qtyStr(prior.qty) + ' ' + esc(prior.asset) + ' · ' + money(prior.value),
+          )
         : '';
   }
   const guess = (key) => {
@@ -613,7 +648,7 @@ function entryForm(ctx, initial) {
   function dest() {
     extra('to');
     if (!current || current.to?.id !== val('to')) {
-      form.elements.toPrice.value = guess(val('to'));
+      form.elements.toPrice.value = editValue(guess(val('to')));
       form.elements.received.value =
         allPositions.get(val('pos'))?.asset === allPositions.get(val('to'))?.asset ? val('qty') : '';
     }
@@ -632,31 +667,32 @@ function entryForm(ctx, initial) {
     const actualAPR = same ? (current.apr ?? '') : kind === 'rate' ? (holding?.apr ?? '') : '';
     const aprPlaceholder =
       kind === 'deposit' && holding?.apr != null
-        ? 'Сохранить ' + rateLabel(holding.apr)
-        : 'Необязательно';
-    const rateTip =
-      allPositions.get(pos)?.kind === 'cex'
-        ? 'На бирже укажи личную ставку с учётом лимитов. Публичный максимум в прогноз не входит.'
+        ? t('Сохранить ', 'Keep ') + rateLabel(holding.apr)
+        : ui.optional;
+    const rateTip = specialStrategy(allPositions.get(pos) || {})
+      ? ui.specialWarning
+      : allPositions.get(pos)?.kind === 'cex'
+        ? ui.exchangeAprHelp
         : kind === 'rate'
-          ? 'Оставь пустым для возврата к рыночной ставке.'
-          : 'Можно оставить пустым. Прогноз появится при наличии актуальной ставки.';
+          ? ui.clearAprHint
+          : ui.optionalAprHint;
     $('[data-inputs]').innerHTML =
       (kind === 'rate'
         ? ''
         : `
       <div class="ld-cols">
-        ${inp('qty', kind === 'mark' ? 'Новый остаток' : kind === 'transfer' ? 'Списано, монет' : 'Количество монет', q, '0,00', 'required')}
-        ${inp('price', 'Цена за 1 монету, $', price, 'Например, 1', 'required')}
+        ${inp('qty', kind === 'mark' ? ui.newBalance : kind === 'transfer' ? ui.debited : ui.quantity, q, fmt(0), 'required')}
+        ${inp('price', ui.unitPrice, price, ui.examplePrice, 'required')}
       </div>
-      ${hint('Проверь курс в USD. Он применяется ко всему остатку позиции на выбранную дату.')}`) +
-      (showRate ? inp('apr', 'Личный APR, %', actualAPR, aprPlaceholder) + hint(rateTip) : '');
+      ${hint(ui.verifyPrice)}`) +
+      (showRate ? inp('apr', ui.personalApr, actualAPR, aprPlaceholder) + hint(rateTip) : '');
     const target = $('[data-dest]');
     target.innerHTML =
       kind === 'transfer'
         ? availablePositions(kind, 'to', pos) +
           `
-      <div class="ld-cols">${inp('received', 'Получено, монет', same ? current.received : '', '0,00', 'required')}${inp('toPrice', 'Цена получения, $', same ? current.toPrice : '', 'За 1 монету', 'required')}</div>
-      ${hint('Для новой биржевой или своей позиции при необходимости отдельно добавь операцию «Ставка».')}`
+      <div class="ld-cols">${inp('received', ui.received, same ? current.received : '', fmt(0), 'required')}${inp('toPrice', ui.receivingPrice, same ? current.toPrice : '', ui.perCoin, 'required')}</div>
+      ${hint(ui.transferAprHint)}`
         : '';
     if (kind === 'transfer') {
       if (same) setIfExists('to', current.to.id);
@@ -682,16 +718,12 @@ function entryForm(ctx, initial) {
       asset: val(k + 'Asset'),
       chain: val(k + 'Chain'),
       protocol: val(k + 'Protocol') || 'Кошелёк',
+      ...(!custom && !val(k + 'Protocol') ? { defaultWallet: true } : {}),
       market: custom ? val(k + 'Market') : 'Свободные средства',
       kind: custom ? 'custom' : 'wallet',
     };
   }
-  function parse(k) {
-    const input = val(k).replace(/\s/g, '').replace(',', '.');
-    if (!/^-?(?:\d+|\d*\.\d{1,10})$/.test(input))
-      throw Error('Введи число с точностью до 10 знаков после запятой.');
-    return Number(input);
-  }
+  const parse = (k) => parseAmount(val(k));
   changeKind();
   form.elements.kind.onchange = changeKind;
   dlg
@@ -718,19 +750,18 @@ function entryForm(ctx, initial) {
         Object.assign(op, { to: resolve('to'), received: parse('received'), toPrice: parse('toPrice') });
       if (form.elements.apr && (kind === 'rate' || val('apr'))) {
         op.apr = val('apr') ? parse('apr') : null;
-        if (!okAPR(op.apr)) throw Error('Допустимый APR от −100% до 10 000%.');
+        if (!okAPR(op.apr)) throw Error(ui.aprRange);
       }
-      if (op.kind !== 'rate' && op.kind !== 'mark' && !(op.qty > 0))
-        throw Error('Количество должно быть больше нуля.');
+      if (op.kind !== 'rate' && op.kind !== 'mark' && !(op.qty > 0)) throw Error(ui.quantityError);
       const next = current ? entries.map((e) => (e.id === id ? op : e)) : entries.concat(op);
       computeLedger(markets, next);
       submit.disabled = true;
       if (await ctx.save(next)) {
         dlg.close();
-        ctx.toast(current ? 'Операция изменена' : 'Операция добавлена');
-      } else error('Не удалось сохранить изменения. Проверь соединение с приложением.');
+        ctx.toast(current ? ui.transactionEdited : ui.transactionAdded);
+      } else error(ui.transactionSaveError);
     } catch (e) {
-      error(e.message || 'Не удалось сохранить операцию.');
+      error(e.message || ui.writeFailure);
     } finally {
       submit.disabled = false;
     }
@@ -754,21 +785,19 @@ export function renderLedger(root, ctx) {
       d = computeLedger(markets, entries, { from });
     } catch (e) {
       root.innerHTML =
-        '<div class="ld-root"><p class="ld-error">' +
-        esc(e.message) +
-        ' Проверь резервную копию.</p></div>';
+        '<div class="ld-root"><p class="ld-error">' + esc(e.message) + ` ${ui.verifyBackup}</p></div>`;
       return;
     }
     const top = `<div class="ld-top">
-      <span>Ручной учёт · в долларах США</span>
-      <div class="ld-choices"><select class="ld-select" aria-label="Период результата" data-ld="range">
+      <span>${ui.manualTracking}</span>
+      <div class="ld-choices"><select class="ld-select" aria-label="${ui.periodSelect}" data-ld="range">
         ${Object.entries(RANGES)
           .map(
             ([key, s]) =>
               '<option value="' + key + '"' + selected(view.from === key) + '>' + s + '</option>',
           )
           .join('')}</select>
-      ${button('+ Добавить операцию', 'add', 'ld-main')}</div>
+      ${button(ui.addEntry, 'add', 'ld-main')}</div>
     </div>`;
     root.innerHTML =
       '<section class="ld-root">' +
@@ -807,15 +836,15 @@ export function renderLedger(root, ctx) {
       if (action === 'remove' && e) {
         if (
           !window.confirm(
-            'Удалить запись «' +
+            ui.deleteEntry +
               ORDER[e.kind] +
-              '» от ' +
+              `${ui.recordedOn} ` +
               prettyDate(e.date) +
-              ' для ' +
+              ` ${ui.for} ` +
               e.pos.asset +
               ' · ' +
-              e.pos.protocol +
-              '? Баланс будет пересчитан.',
+              protocolName(e.pos) +
+              ui.recalculateWarning,
           )
         )
           return;
@@ -823,8 +852,8 @@ export function renderLedger(root, ctx) {
         try {
           computeLedger(markets, next);
           el.disabled = true;
-          if (await ctx.save(next)) ctx.toast('Операция удалена');
-          else ctx.toast('Не удалось удалить запись');
+          if (await ctx.save(next)) ctx.toast(ui.transactionRemoved);
+          else ctx.toast(ui.deleteError);
         } catch (err) {
           ctx.toast(err.message);
         } finally {

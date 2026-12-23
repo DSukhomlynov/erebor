@@ -26,3 +26,13 @@ Thumbs.db
 .idea/
 runtime/
 *.sqlite3-*
+
+# Optional local-only bot configuration
+telegram.json
+
+# Test artifacts
+.coverage*
+htmlcov/
+.ruff_cache/
+playwright-report/
+test-results/

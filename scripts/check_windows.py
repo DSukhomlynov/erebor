@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from urllib.request import Request, build_opener, ProxyHandler, urlopen
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 from zipfile import ZipFile
 
 URL = "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip"

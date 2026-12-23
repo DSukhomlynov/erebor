@@ -19,11 +19,14 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
-from http.client import HTTPException
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+import defi_sources as direct
+from defi_sources import iso as _now
+from defi_sources import same_token as _same_token
 
 _CATALOG = Path(__file__).with_name("catalog.json")
 _CHAINS = {
@@ -34,16 +37,7 @@ _CHAINS = {
     "Stable Mainnet": 988,
 }
 _ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
-_ERRORS = (
-    OSError,
-    HTTPException,
-    ValueError,
-    TypeError,
-    KeyError,
-    OverflowError,
-    EOFError,
-    RecursionError,
-)
+_ERRORS = direct.UNAVAILABLE
 # Prices and states are fetched only from the public Morpho Read API.
 _MORPHO = "https://api.morpho.org"
 _REFRESH_LIMIT = 26  # total target duration in seconds, DNS resolution excluded
@@ -60,7 +54,7 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def _fetch(url, *, deadline, key=None, max_bytes=1_048_576, timeout=8):
+def _fetch(url, *, deadline, key=None, max_bytes=1_048_576, timeout=9, raw=False, payload=None):
     """Reject oversized bodies, stale caches and malformed responses."""
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -68,14 +62,30 @@ def _fetch(url, *, deadline, key=None, max_bytes=1_048_576, timeout=8):
     headers = {
         "Accept": "application/json",
         "Accept-Encoding": "gzip",
-        "User-Agent": "Erebor/0.1 (personal yield dashboard)",
+        "User-Agent": "Erebor/0.2 (personal yield dashboard)",
     }
     if key:
+        if not url.startswith("https://pro-api.llama.fi/yields/v1/"):
+            raise ValueError("wrong key destination")
         headers["x-api-key"] = key
-    req = Request(url, headers=headers)
-    with build_opener(_NoRedirect()).open(req, timeout=min(timeout, remaining)) as r:
-        if int(r.headers.get("Age", "0")) > 3 * 3600:
+    body = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        body = json.dumps(payload).encode()
+    req = Request(url, data=body, headers=headers)
+    try:
+        response = build_opener(_NoRedirect()).open(req, timeout=min(timeout, remaining))
+    except HTTPError as exc:
+        # HTTPError owns a response stream even when its body is ignored.
+        exc.close()
+        raise
+    with response as r:
+        if not 0 <= int(r.headers.get("Age", "0")) <= 3 * 3600:
             raise ValueError("stale response")
+        if r.headers.get("Date"):
+            date = parsedate_to_datetime(r.headers["Date"])
+            if date.tzinfo is None or not direct.fresh(date.timestamp()):
+                raise ValueError("invalid response date")
         stream = gzip.GzipFile(fileobj=r) if r.headers.get("Content-Encoding") == "gzip" else r
         body = bytearray()
         while len(body) <= max_bytes:
@@ -88,6 +98,8 @@ def _fetch(url, *, deadline, key=None, max_bytes=1_048_576, timeout=8):
         if len(body) > max_bytes:
             raise ValueError("response too large")
     result = json.loads(body)
+    if raw:
+        return result
     if not isinstance(result, dict) or result.get("status", "success") != "success":
         raise ValueError("bad response")
     return result["data"]
@@ -103,37 +115,6 @@ def _usd(x):
     return _number(x, minimum=0, maximum=1e16)
 
 
-def _fresh(timestamp):
-    if timestamp is None:
-        return True  # /pools has no per-row time, record the time of retrieval.
-    try:
-        if isinstance(timestamp, str) and not timestamp.isdecimal():
-            t = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
-            if not t.tzinfo:
-                return False
-            seconds = t.timestamp()
-        else:
-            seconds = float(timestamp)
-            if seconds > 10**12:
-                seconds /= 1000
-        return -600 <= time.time() - seconds <= 3 * 3600
-    except (ValueError, TypeError, OverflowError, OSError):
-        return False
-
-
-def _now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-
-
-def _same_token(left, right):
-    # Solana mint IDs are case sensitive. EVM checksums are optional.
-    if not isinstance(left, str) or not isinstance(right, str):
-        return False
-    if _ADDRESS.fullmatch(right):
-        return left.lower() == right.lower()
-    return left == right
-
-
 def _match(market, row):
     if not isinstance(row, dict) or row.get("pool") != market["poolId"]:
         return False
@@ -141,20 +122,25 @@ def _match(market, row):
     expected = market["chain"].removesuffix(" Mainnet").replace(" ", "").lower()
     if chain != expected or row.get("project") != market["project"]:
         return False
+    if row.get("exposure", "single") != "single":
+        return False
+    if row.get("poolMeta") != market.get("feedMeta"):
+        return False
     tokens = row.get("underlyingTokens")
-    if tokens is not None and (
+    if (
         not isinstance(tokens, list)
         or len(tokens) != 1
         or not _same_token(tokens[0], market["assetAddress"])
     ):
         return False
     vault = row.get("poolTokenAddress")
-    if vault and market.get("vaultAddress") and not _same_token(vault, market["vaultAddress"]):
+    expected_vault = market.get("vaultAddress") or market.get("receiptAddress")
+    if vault is not None and expected_vault and not _same_token(vault, expected_vault):
         return False
     # A renamed ticker alone must never cause a match on a different UUID.
     return str(row.get("symbol", "")).replace("₮", "T").upper() == market["feedSymbol"].replace(
         "₮", "T"
-    ).upper() and _fresh(row.get("timestamp"))
+    ).upper() and (row.get("timestamp") is None or direct.fresh(row["timestamp"]))
 
 
 # Only name an incentive token if its address matches the observed campaign.
@@ -180,10 +166,10 @@ _REWARDS = {
 
 def _rewards(market, row):
     tokens = row.get("rewardTokens")
-    if not isinstance(tokens, list) or not tokens:
+    if not isinstance(tokens, list) or not 1 <= len(tokens) <= 4:
         return ""
     names = []
-    for token in tokens[:4]:
+    for token in tokens:
         if not isinstance(token, str):
             return ""
         if _same_token(token, market["assetAddress"]):
@@ -191,7 +177,9 @@ def _rewards(market, row):
         else:
             key = token.lower() if _ADDRESS.fullmatch(token) else token
             name = _REWARDS.get((market["chain"], key))
-        if name and name not in names:
+        if not name:
+            return ""  # Avoid implying the entire reward is paid in the known token.
+        if name not in names:
             names.append(name)
     return " + ".join(names)
 
@@ -207,10 +195,8 @@ def _unit(market):
     return "APY"
 
 
-def _defillama_quote(market, row):
-    """Use the provider's total exactly once. Never add Merkl on top."""
-    if not _match(market, row):
-        return None
+def _components(row):
+    """Keep one published total, and reconcilable components when available."""
     total = _number(row.get("apy"))
     base = _number(row.get("apyBase"))
     bonus = _number(row.get("apyReward"), minimum=0)
@@ -229,32 +215,126 @@ def _defillama_quote(market, row):
     if bonus is not None and (base is None or abs(base + bonus - total) > 0.0001):
         return None
 
+    return total, base, bonus
+
+
+def _periods(market, bonus):
+    # These are the actual exponents in the source adapters, not assumptions
+    # about the user's reinvestment schedule. Suilend adds simple incentive APR.
+    project = market.get("project")
+    if project == "suilend":
+        return 365 * 86400
+    if bonus:
+        return None
+    if project == "jupiter-lend":
+        return 365
+    if project == "spark-savings" or (
+        project == "sky-lending" and market["feedSymbol"] in ("SUSDS", "SDAI", "STUSDS")
+    ):
+        return 365 * 86400
+    return None
+
+
+def _apr(apy, periods):
+    return round(100 * periods * math.expm1(math.log1p(apy / 100) / periods), 8)
+
+
+def _rates(row, market):
+    parts = _components(row)
+    if parts is None:
+        return None
+    total, base, bonus = parts
+    periods = _periods(market, bonus)
+    if periods:
+        if base is None or base <= -100:
+            return None
+        base = _apr(base, periods)
+        return round(base + (bonus or 0), 8), base, bonus, "APR"
+    return total, base, bonus, _unit(market)
+
+
+def chart_points(series, market=None):
+    """Normalize individual public observations like current quotes, dropping conflicts."""
+    if not isinstance(series, list):
+        raise ValueError("expected chart array")
+    if market and market.get("localHistoryOnly"):
+        return []
+    points, now = {}, time.time()
+    for row in series:
+        if not isinstance(row, dict) or not isinstance(row.get("timestamp"), str):
+            continue
+        try:
+            stamp = direct.timestamp(row["timestamp"])
+        except _ERRORS:
+            continue
+        if not now - 31 * 86400 < stamp <= now + 300:
+            continue
+        values = _rates(row, market or {"project": ""})
+        if values is None:
+            continue
+        total, base, bonus, unit = values
+        if market and _periods(market, None) and unit != "APR":
+            continue  # A differing reward convention cannot share this series.
+        point = dict(at=_now(stamp), rate=total, base=base, bonus=bonus, unit=unit)
+        key = point["at"]
+        points[key] = point if key not in points or points[key] == point else None
+    return [points[k] for k in sorted(points) if points[k]]
+
+
+def _defillama_quote(market, row):
+    """Use the provider's total exactly once. Never add Merkl on top."""
+    if not _match(market, row):
+        return None
+    values = _rates(row, market)
+    if values is None:
+        return None
+    total, base, bonus, unit = values
+    average = _number(row.get("apyMean30d"))
+    delta = _number(row.get("apyPct1D"), minimum=-100000)
+    periods = _periods(market, bonus)
+    if periods:
+        # Transforming a mean is not equivalent to averaging transformed rates.
+        # Suilend's prior reward split is also unknown, so omit that delta.
+        average = None
+        if delta is not None and market["project"] != "suilend" and row["apy"] - delta > -100:
+            delta = round(total - _apr(row["apy"] - delta, periods), 8)
+        else:
+            delta = None
+    if market.get("localHistoryOnly"):
+        # Merkl eligibility and V4 spoke incentives cannot be proved from a hub
+        # or a vault-wide aggregate. Use only its known base on failover.
+        if base is None:
+            return None
+        total, bonus, average, delta = base, None, None, None
+
     # In these reserve adapters TVL is idle liquidity, not total deposits.
     # For vaults, TVL is total capital and says nothing about instant exits.
     tvl = _usd(row.get("tvlUsd"))
     reserve = market.get("liquidTvl", False)
     volume = _usd(row.get("totalSupplyUsd")) if reserve else tvl
     available = tvl if reserve else None
-    if available is None and reserve and volume is not None:
-        debt = _usd(row.get("totalBorrowUsd"))
-        if debt is not None:
-            available = max(0, volume - debt)
+    if available is not None and volume is not None and available > volume:
+        return None
     return {
         "rate": total,
         "base": base,
-        "unit": _unit(market),
+        "unit": unit,
         "bonus": bonus,
         "conditional": bool(bonus),
         "reward": _rewards(market, row) if bonus else "",
         "volume": volume,
         "available": available,
         "source": "DefiLlama",
-        "at": _now(),
+        "at": _now(direct.timestamp(row["timestamp"]))
+        if row.get("timestamp") is not None
+        else _now(),
         "snapshot": False,
         "days": 1 if market["project"] == "morpho-blue" else 0,
-        "delta24": _number(row.get("apyPct1D"), minimum=-100000),
-        "avg30": _number(row.get("apyMean30d")),
-        "frozen": market["status"] == "paused" or row.get("frozen") is True,
+        "delta24": delta,
+        "avg30": average,
+        "frozen": market["status"] == "paused"
+        or row.get("frozen") is True
+        or row.get("paused") is True,
     }
 
 
@@ -324,10 +404,10 @@ def _morpho_balances(market, deadline):
     # Morpho returns raw token units, including EUR-denominated assets.
     price = _morpho_data(f"/v0/tokens/{chain}:{token}/price", chain, token, deadline)
     usd = _usd(price.get("price"))
-    if not usd or not price.get("timestamp") or not _fresh(price["timestamp"]):
+    if not usd or not price.get("timestamp") or not direct.fresh(price["timestamp"]):
         return None
-    total = int(state["total_assets"])
-    free = int(state["withdrawable_assets"])
+    total = direct._raw(state["total_assets"])
+    free = direct._raw(state["withdrawable_assets"])
     if not 0 <= free <= total:
         return None
     scale = usd / 10 ** market["decimals"]
@@ -370,8 +450,35 @@ def _balances_for_display(mid, data):
 def _value(future):
     try:
         return future.result()
-    except _ERRORS:
+    except _ERRORS as exc:
+        if isinstance(exc, HTTPError):
+            exc.close()
         return None
+
+
+def _supplement(market, quote, data):
+    if market["project"] in ("kamino-lend", "euler-v2"):
+        quote.update(data)
+        return
+    if market["project"] == "aave-v3":
+        quote["frozen"] = quote["frozen"] or data["frozen"]
+        if data["withdrawPaused"]:
+            quote.update(withdrawPaused=True, available=0)
+        if quote["reward"] == "WXPL" and quote["bonus"] and "bonusEnd" in data:
+            quote.update({k: data[k] for k in ("campaignId", "bonusStart", "bonusEnd")})
+        return
+    quote["supplyUnavailable"] = data["supplyUnavailable"]
+    if not quote["bonus"]:
+        return
+    # The yield feed may combine deposit and borrower token lists. Only a
+    # reconciled set of active depositor grants can establish expiry.
+    rewards = _rewards(market, {"rewardTokens": sorted(data["supplyTokens"])})
+    if rewards and set(rewards.split(" + ")) == set(quote["reward"].split(" + ")):
+        quote.update({k: data[k] for k in ("campaignId", "bonusStart", "bonusEnd")})
+    elif not data["supplyTokens"]:
+        quote.update(rate=quote["base"], bonus=0, reward="", conditional=False, expired=True)
+    else:
+        quote["reward"] = ""
 
 
 def refresh() -> tuple[dict[str, dict], list[str]]:
@@ -385,15 +492,22 @@ def refresh() -> tuple[dict[str, dict], list[str]]:
     quotes = {}
     # /poolsBorrow provides gross deposits and idle amounts together. It
     # does not cover every pool. Never mix the rates from the two responses.
-    with ThreadPoolExecutor(max_workers=9, thread_name_prefix="defi") as workers:
+    batches = direct.groups(markets)
+    unverified = set()
+    with ThreadPoolExecutor(max_workers=12, thread_name_prefix="defi") as workers:
         pools = workers.submit(_feed, "pools", wanted, deadline, key)
         lending = workers.submit(_feed, "poolsBorrow", wanted, deadline, key)
+        tasks = {
+            k: workers.submit(direct.batch, k, group, _fetch, deadline)
+            for k, group in batches.items()
+        }
         extra = {}
-        if _morpho_allowed():
+        if vaults and _morpho_allowed():
             extra = {m["id"]: workers.submit(_morpho_balances, m, deadline) for m in vaults}
         try:
             all_pools = pools.result()
         except HTTPError as e:
+            e.close()
             warnings.append(f"DefiLlama · HTTP {e.code}. Проверьте доступ к API.")
             all_pools = {}
         except _ERRORS:
@@ -402,6 +516,29 @@ def refresh() -> tuple[dict[str, dict], list[str]]:
         reserves = _value(lending) or {}
         if not reserves:
             warnings.append("DefiLlama · Часть данных об объёме вкладов недоступна.")
+        verified, supplements = {}, {}
+        missing_direct = 0
+        missing_merkl = False
+        for source, task in tasks.items():
+            result = _value(task) or {}
+            if direct.is_supplement(source) or source in ("sui", "aave"):
+                unverified.update(m["id"] for m in batches[source] if m["id"] not in result)
+            if direct.is_supplement(source):
+                supplements.update(result)
+            else:
+                verified.update(result)
+            if str(source).startswith("merkl-") and not result:
+                missing_merkl = True
+            else:
+                missing_direct += len(batches[source]) - len(result)
+        if missing_merkl:
+            warnings.append(
+                "Merkl · Условия кампании не подтверждены. Учтена только базовая ставка."
+            )
+        if missing_direct:
+            warnings.append(
+                f"DeFi · Прямые данные недоступны для {missing_direct} рынков. Проверьте условия на площадке."
+            )
         fallback = {}
         for market in markets:
             mid = market["id"]
@@ -409,10 +546,28 @@ def refresh() -> tuple[dict[str, dict], list[str]]:
             quote = _defillama_quote(market, reserves.get(uid)) or _defillama_quote(
                 market, all_pools.get(uid)
             )
+            if mid in verified:
+                # Choose a single rate source. Do not stack base, rewards, or
+                # time windows from different providers in the same quote.
+                primary = verified[mid]
+                if market["project"] == "euler-v2" and quote is not None:
+                    primary.update(
+                        volume=quote["volume"],
+                        available=quote["available"],
+                        liquiditySource="DefiLlama",
+                    )
+                quote = primary
+            if quote and mid in supplements:
+                _supplement(market, quote, supplements[mid])
+            elif quote and mid in unverified:
+                quote["statusUnverified"] = True
             if quote is not None:
-                primary = all_pools.get(uid)
-                if _match(market, primary) and primary.get("frozen") is True:
-                    quote["frozen"] = True
+                for feed in (all_pools, reserves):
+                    row = feed.get(uid)
+                    if _match(market, row) and (
+                        row.get("frozen") is True or row.get("paused") is True
+                    ):
+                        quote["frozen"] = True
                 quotes[mid] = quote
             elif mid in extra:
                 fallback[mid] = workers.submit(_morpho_native, market, deadline)

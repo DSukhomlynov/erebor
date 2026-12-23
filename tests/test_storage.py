@@ -280,3 +280,51 @@ class StorageTests(TestCase):
                 self.db.save(0, dict(store.empty(), auto=False), [valid, malformed])
         self.assertEqual(self.db.preferences(), (0, store.empty()))
         self.assertFalse(self.db.history("alpha"))
+
+    def test_restore_replays_by_date_and_rejects_inconsistent_book(self):
+        first = operation(date="2025-01-02")
+        take = operation(id="w", kind="withdraw")
+        buy = operation(
+            id="w", kind="transfer", to=dict(position(), id="beta"), received=1, toPrice=1
+        )
+        for invalid in [
+            [first, take],
+            [first, dict(take, date=first["date"], qty=10.0000000001)],
+            [dict(take, kind="mark")],
+            [dict(take, kind="rate", apr=5, qty=0)],
+            [first, operation(id="w", pos=dict(position(), chain="Other"))],
+            [first, operation(id="w", pos=dict(position(), asset="USDT"))],
+            [dict(first, pos=dict(position(), market=" "))],
+            [dict(first, qty=1e-11)],
+            [dict(first, date="20250101")],
+            [dict(first, date="2100-01-01")],
+            [dict(first, note="x" * 201)],
+            [operation(), dict(buy, received=1e-11)],
+            [operation(), buy, operation(id="debit", kind="fee", qty=0.1)],
+        ]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.db.save(0, dict(store.empty(), entries=invalid), [])
+        self.assertEqual(self.db.preferences(), (0, store.empty()))
+
+    def test_full_replay_rounding_and_transfers(self):
+        dest = dict(position(), id="dest", kind="wallet")
+        rows = [
+            operation(qty=0.1),
+            operation(id="m2", kind="reward", qty=0.2),
+            operation(id="m3", kind="rate", qty=0, apr=5),
+            operation(id="m4", kind="transfer", qty=0.3, received=0.29, toPrice=1, to=dest),
+            operation(id="m5", kind="fee", qty=0.01, pos=dest),
+            operation(id="m6", kind="mark", qty=0.25, pos=dest),
+            operation(id="m7", kind="withdraw", qty=0.25, pos=dest),
+        ]
+        self.db.save(0, dict(store.empty(), entries=rows), [])
+        self.assertEqual(self.db.backup()["state"]["entries"], rows)
+        backwards = [*rows, operation(id="m8", kind="fee", qty=1e-10, pos=dest)]
+        with self.assertRaises(ValueError):
+            self.db.save(1, dict(store.empty(), entries=backwards))
+        self.assertEqual(self.db.preferences()[0], 1)
+
+    def test_backwards_clock_stales_future_quote(self):
+        self.db.record({"alpha": quote()}, [])
+        self.clock.return_value -= 7200
+        self.assertTrue(self.db.read()["markets"][0]["quote"]["stale"])
